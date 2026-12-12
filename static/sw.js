@@ -7,7 +7,7 @@
 //   - Other static assets (images/fonts/libs): cache-first with bg refresh.
 //   - API / non-GET: never cached.
 // Bump CACHE_NAME whenever the precache list or SW logic changes.
-const CACHE_NAME = 'odysseus-v1440-mergedev1';
+const CACHE_NAME = 'odysseus-v1441-galleryreadonly1';
 
 // KaTeX resolves these from its own stylesheet, so caching the CSS without them
 // gives offline math fallback glyphs instead of proper typesetting.
@@ -155,7 +155,7 @@ const PRECACHE = [
   '/static/js/document/ui/pdf/annotations.js',
   '/static/js/document/ui/pdf/geometry.js',
   '/static/js/document/ui/pdf/persistence.js',
-  '/static/js/gallery.js?v=20261206gallerydefaults1',
+  '/static/js/gallery.js?v=20261212galleryreadonly1',
   '/static/js/chatRenderer.js?v=20261211followups1',
   '/static/js/codeRunner.js?v=20260831richtexttools91',
   '/static/js/chatStream.js?v=20261103imagefix1',

@@ -20,6 +20,8 @@ const ACTIVE_EDITOR_SESSION_KEY = 'odysseus-gallery-active-editor-v1';
 let _open = false;
 let _galleryResizeHandler = null;
 let _galleryScrollHandler = null;
+let _galleryImageModels = [];
+let _galleryImageModelRender = null;
 
 // ── Image editor, loaded on first use ──
 // galleryEditor.js plus everything under js/editor/ is 54 modules / 576 KB.
@@ -2692,6 +2694,17 @@ export function openGallery() {
   // and the SAME localStorage key `ge-ai-command-model` (value `<endpoint_id>::<id>`)
   // so the two stay in sync.
   const _GE_MODEL_KEY = 'ge-ai-command-model';
+  if (!window.__odysseusGalleryImageModelListenersBound) {
+    window.__odysseusGalleryImageModelListenersBound = true;
+    window.addEventListener('storage', (e) => {
+      if (!e.key || e.key === _GE_MODEL_KEY) _galleryImageModelRender?.(e.key ? e.newValue : undefined);
+    });
+    window.addEventListener('ge-ai-command-model-change', (e) => {
+      const value = e.detail?.value;
+      if (value) localStorage.setItem(_GE_MODEL_KEY, value);
+      _galleryImageModelRender?.();
+    });
+  }
   const imageModelCurrent = document.getElementById('gallery-image-model-current');
   const imageModelLink = document.getElementById('gallery-image-model-link');
   if (imageModelLink) {
@@ -2709,34 +2722,47 @@ export function openGallery() {
     });
   }
   if (imageModelCurrent) {
-    let imageModels = [];
-    const _renderImageModel = () => {
-      const saved = localStorage.getItem(_GE_MODEL_KEY) || '';
+    const _renderImageModel = (savedOverride) => {
+      const el = document.getElementById('gallery-image-model-current');
+      if (!el) return;
+      const saved = savedOverride !== undefined ? (savedOverride || '') : (localStorage.getItem(_GE_MODEL_KEY) || '');
       const modelPart = saved.includes('::') ? saved.split('::').pop() : saved;
       const match = saved
-        ? imageModels.find(m => {
+        ? (_galleryImageModels.find(m => {
             const ep = m.endpoint_id ? String(m.endpoint_id) : (m.source === 'local' ? 'local' : '');
             return (ep ? `${ep}::${m.id}` : m.id) === saved;
-          })
+          }) || _galleryImageModels.find(m => m.id === modelPart))
         : null;
-      imageModelCurrent.textContent = match
+      const canonical = match
+        ? (() => {
+            const ep = match.endpoint_id ? String(match.endpoint_id) : (match.source === 'local' ? 'local' : '');
+            return ep ? `${ep}::${match.id}` : match.id;
+          })()
+        : modelPart;
+      el.textContent = match
         ? `${match.id} · ${match.provider || ''} (${match.kind || 'edit'})`.trim()
         : (modelPart || 'Default (configured provider)');
-      imageModelCurrent.title = saved || 'Default (configured provider)';
+      el.title = canonical || 'Default (configured provider)';
     };
+    _galleryImageModelRender = _renderImageModel;
     const _fillImageModels = async () => {
       try {
         const r = await fetch(`${API_BASE}/api/editor/image-models`, { credentials: 'same-origin' });
         const data = r.ok ? await r.json() : null;
-        imageModels = (data && Array.isArray(data.models)) ? data.models : [];
-      } catch (_) { imageModels = []; }
+        _galleryImageModels = (data && Array.isArray(data.models)) ? data.models : [];
+      } catch (_) { _galleryImageModels = []; }
+      const saved = localStorage.getItem(_GE_MODEL_KEY) || '';
+      if (saved) {
+        const modelPart = saved.includes('::') ? saved.split('::').pop() : saved;
+        const exact = _galleryImageModels.some(m => {
+          const ep = m.endpoint_id ? String(m.endpoint_id) : (m.source === 'local' ? 'local' : '');
+          return (ep ? `${ep}::${m.id}` : m.id) === saved;
+        });
+        const legacyUrl = saved.includes('://') && _galleryImageModels.some(m => m.id === modelPart);
+        if (!exact && !legacyUrl) localStorage.removeItem(_GE_MODEL_KEY);
+      }
       _renderImageModel();
     };
-    try { window.__galleryImageModelAbort?.abort?.(); } catch (_) {}
-    const modelAbort = new AbortController();
-    window.__galleryImageModelAbort = modelAbort;
-    window.addEventListener('storage', (e) => { if (!e.key || e.key === _GE_MODEL_KEY) _renderImageModel(); }, { signal: modelAbort.signal });
-    window.addEventListener('ge-ai-command-model-change', _renderImageModel, { signal: modelAbort.signal });
     _fillImageModels();
   }
 
