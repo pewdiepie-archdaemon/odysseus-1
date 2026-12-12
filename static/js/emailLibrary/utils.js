@@ -4,6 +4,7 @@
 // no shared mutable references — safe to import anywhere.
 
 import { compactUrlSchemeValue } from '../shared/domain/urlSchemes.js';
+import { _htmlToPlainText } from '../document/domain/documentKinds.js';
 
 // ── Talon-inspired multilingual quote-detection regexes ───────────
 // Borrowed (loosely) from Mailgun's `talon` library. These are partial
@@ -117,10 +118,10 @@ export function _parseTurnMeta(meta) {
   const parts = m.split(/\s+[·•]\s+/);
   let author = '', date = '';
   if (parts.length >= 2) {
-    author = parts[0].replace(/<[^>]+>/g, '').trim();
+    author = _htmlToPlainText(parts[0]).trim();
     date = parts.slice(1).join(' · ').trim();
   } else {
-    author = m.replace(/<[^>]+>/g, '').trim();
+    author = _htmlToPlainText(m).trim();
   }
   // A broken parser turn can stuff the whole quoted body into the metadata.
   // Only keep a date that actually looks like one, and never let a runaway
@@ -196,7 +197,7 @@ export function _senderColor(name) {
 // 1- or 2-letter initials for an avatar bubble. Unicode-friendly.
 export function _initials(s) {
   if (!s) return '?';
-  const clean = String(s).replace(/<[^>]+>/g, '').replace(/[^\p{L}\s]/gu, ' ').trim();
+  const clean = _htmlToPlainText(String(s)).replace(/[^\p{L}\s]/gu, ' ').trim();
   const parts = clean.split(/\s+/).filter(Boolean);
   if (!parts.length) return '?';
   const first = parts[0][0] || '';
