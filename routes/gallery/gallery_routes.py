@@ -1470,7 +1470,7 @@ def setup_gallery_routes() -> APIRouter:
     async def ai_tag_batch(
         request: Request,
         album_id: Optional[str] = Query(None),
-        limit: int = Query(200),
+        limit: int = Query(2000),
     ):
         user = get_current_user(request)
         db = SessionLocal()
@@ -1478,14 +1478,44 @@ def setup_gallery_routes() -> APIRouter:
             q = db.query(GalleryImage).filter(
                 GalleryImage.is_active == True,
                 (GalleryImage.ai_tags == None) | (GalleryImage.ai_tags == ""),
-                (GalleryImage.prompt == None) | (GalleryImage.prompt == ""),
             )
             q = _owner_filter(q, user)
             if album_id:
                 q = q.filter(GalleryImage.album_id == album_id)
             untagged = q.count()
-            ids = [img.id for img in q.limit(max(1, min(limit, 500))).all()]
-            return {"ok": True, "queued": len(ids), "total_untagged": untagged, "image_ids": ids}
+            ids = [img.id for img in q.limit(max(1, min(limit, 2000))).all()]
+
+            # Best-effort cost estimate for the confirmation prompt. Unknown or
+            # local vision models return None and the UI simply omits the price.
+            estimated_cost_usd = None
+            cost_model = ""
+            try:
+                from src.document_processor import _load_vl_settings, _resolve_vl_model
+                from src.model_pricing import (
+                    estimate_cost_usd, is_local_endpoint, is_subscription_endpoint,
+                )
+                vl = _load_vl_settings()
+                configured = vl.get("vision_model", "")
+                if vl.get("vision_enabled", True) and configured:
+                    chat_url, cost_model, _headers = _resolve_vl_model(configured, owner=user)
+                    if chat_url and ids:
+                        if is_local_endpoint(chat_url) or is_subscription_endpoint(chat_url):
+                            estimated_cost_usd = 0.0
+                        else:
+                            estimated_cost_usd = estimate_cost_usd(
+                                cost_model, len(ids) * 1500, len(ids) * 250, chat_url,
+                            )
+            except Exception:
+                logger.debug("AI tag cost estimate unavailable", exc_info=True)
+
+            return {
+                "ok": True,
+                "queued": len(ids),
+                "total_untagged": untagged,
+                "image_ids": ids,
+                "estimated_cost_usd": estimated_cost_usd,
+                "cost_model": cost_model,
+            }
         finally:
             db.close()
 
@@ -3283,11 +3313,6 @@ def setup_gallery_routes() -> APIRouter:
         try:
             img = _get_or_404_image(db, image_id, user)
 
-            # Images produced by the image edit/generate tools already carry a
-            # prompt + model; do not spend a vision call captioning them.
-            if getattr(img, "prompt", None) and getattr(img, "model", None):
-                return {"ok": True, "ai_tags": "", "skipped": "tool-generated"}
-
             img_path = _gallery_image_path(img.filename)
             if not img_path.exists():
                 raise HTTPException(404, "Image file not found")
@@ -3382,6 +3407,111 @@ def setup_gallery_routes() -> APIRouter:
         except Exception:
             logger.exception("AI tagging failed")
             return {"error": "Auto-tagging failed"}
+        finally:
+            db.close()
+
+    @router.post("/api/gallery/{image_id}/ocr")
+    async def ocr_gallery_image(request: Request, image_id: str, mode: str = Query("vl")):
+        """Extract visible text from a gallery image with VL OCR or local OCR."""
+        import base64, httpx
+
+        mode = (mode or "vl").strip().lower()
+        if mode not in ("vl", "local"):
+            raise HTTPException(400, "mode must be 'vl' or 'local'")
+        user = get_current_user(request)
+        db = SessionLocal()
+        try:
+            img = _get_or_404_image(db, image_id, user)
+            img_path = _gallery_image_path(img.filename)
+            if not img_path.exists():
+                raise HTTPException(404, "Image file not found")
+
+            if mode == "local":
+                try:
+                    from src.agent_tools.ocr_engine import extract_image_text
+                    result = await asyncio.to_thread(extract_image_text, img_path)
+                except Exception as exc:
+                    logger.warning("Local OCR failed: %s", exc)
+                    return {"ok": False, "error": f"Local OCR unavailable: {exc}"}
+                text = str((result or {}).get("text") or "").strip()
+                if not text:
+                    lines = (result or {}).get("lines") or []
+                    text = "\n".join(
+                        str(line.get("t") or "").strip()
+                        for line in lines if isinstance(line, dict) and str(line.get("t") or "").strip()
+                    ).strip()
+                model_name = "local"
+            else:
+                from src.document_processor import _load_vl_settings, _resolve_vl_model
+                vl = _load_vl_settings()
+                if not vl.get("vision_enabled", True):
+                    return {"ok": False, "error": "Vision is disabled — enable it in Settings → Vision"}
+                configured = vl.get("vision_model", "")
+                try:
+                    chat_url, model_name, headers = _resolve_vl_model(configured, owner=user)
+                except ValueError:
+                    return {"ok": False, "error": "No vision model configured — set one in Settings → Vision"}
+                if not chat_url:
+                    return {"ok": False, "error": "No vision-capable endpoint configured"}
+
+                b64 = base64.b64encode(img_path.read_bytes()).decode()
+                ext = img.filename.rsplit(".", 1)[-1].lower()
+                mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+                        "webp": "image/webp", "gif": "image/gif"}.get(ext, "image/jpeg")
+                ocr_prompt = (
+                    "Extract all visible text from this image. Preserve line breaks "
+                    "where possible. Return only the text, no commentary. If there "
+                    "is no readable text, return an empty string."
+                )
+                from src.llm_core import _detect_provider, _restricts_temperature, _uses_max_completion_tokens
+                provider = _detect_provider(chat_url)
+                if provider == "anthropic":
+                    payload = {
+                        "model": model_name,
+                        "max_tokens": 1200,
+                        "messages": [{"role": "user", "content": [
+                            {"type": "image", "source": {"type": "base64", "media_type": mime, "data": b64}},
+                            {"type": "text", "text": ocr_prompt},
+                        ]}],
+                    }
+                else:
+                    tok_key = "max_completion_tokens" if _uses_max_completion_tokens(model_name) else "max_tokens"
+                    payload = {
+                        "model": model_name,
+                        "messages": [{"role": "user", "content": [
+                            {"type": "text", "text": ocr_prompt},
+                            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                        ]}],
+                        tok_key: 1200,
+                        "temperature": 0.1,
+                    }
+                    if _restricts_temperature(model_name):
+                        payload.pop("temperature", None)
+                h = {"Content-Type": "application/json"}
+                if headers:
+                    h.update(headers)
+                async with httpx.AsyncClient(timeout=90) as client:
+                    resp = await client.post(chat_url, json=payload, headers=h)
+                    if resp.status_code != 200:
+                        logger.error("OCR vision model: status %s: %s", resp.status_code, resp.text[:500])
+                        return {"ok": False, "error": "Vision model request failed"}
+                    data = resp.json()
+                if provider == "anthropic":
+                    text = (data.get("content") or [{}])[0].get("text", "")
+                else:
+                    text = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                text = str(text or "").strip()
+
+            if not text:
+                return {"ok": False, "error": "No readable text found"}
+            img.caption = text
+            db.commit()
+            return {"ok": True, "text": text, "mode": mode, "model": model_name}
+        except HTTPException:
+            raise
+        except Exception:
+            logger.exception("Gallery OCR failed")
+            return {"ok": False, "error": "OCR failed"}
         finally:
             db.close()
 

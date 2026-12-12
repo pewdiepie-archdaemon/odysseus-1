@@ -12,8 +12,8 @@ import { withClipboardTextarea } from '../shared/platform/clipboard.js';
 import { escapeHtmlText } from '../shared/domain/html.js';
 import { formatRecentAge } from '../shared/domain/relativeTime.js';
 import { styledConfirm, showToast, emptyStateIcon } from '../ui.js?v=20261121spacefix1';
-import { folderDisplayName, sortedFolders } from '../emailInbox.js?v=20261205bubbleactions2';
-import settingsModule from '../settings.js?v=20261205bubbleactions2';
+import { folderDisplayName, sortedFolders } from '../emailInbox.js?v=20261211emailsource1';
+import settingsModule from '../settings.js?v=20261206gallerydefaults1';
 import * as Modals from '../modalManager.js';
 import { makeWindowDraggable } from '../windowDrag.js';
 import {
@@ -40,7 +40,7 @@ import {
   _loadDeferredAttachmentsIntoReader,
   _wireEmailAttachmentWrap,
 } from './attachments.js?v=20261205bubbleactions2';
-import { _emailScrollBottomButtonHtml, _safeRenderEmailBody, _wireEmailInlineImages, _wireEmailScrollBottom } from './bodyRender.js?v=20261205bubbleactions2';
+import { _emailScrollBottomButtonHtml, _safeRenderEmailBody, _wireEmailInlineImages, _wireEmailScrollBottom } from './bodyRender.js?v=20261206emaillinkify2';
 import {
   _bulkAction,
   _showBulkActionsMenu,
@@ -192,7 +192,7 @@ export function _showEmailReaderLoadError(reader, message, onRetry) {
 export function _openCalendarEventFromEmail(uid) {
   const target = String(uid || '').trim();
   if (!target) return;
-  import('../calendar.js?v=20260914emailsource11').then(mod => {
+  import('../calendar.js?v=20261211emailsource1').then(mod => {
     const open = mod.openCalendarTo || (mod.default && mod.default.openCalendarTo);
     if (open) open(target);
   }).catch(() => {});
@@ -401,20 +401,29 @@ export function _stampReaderContext(reader, em, folder, account) {
   }
 }
 
+function _emailReaderVisible(reader) {
+  if (!reader || !reader.isConnected) return false;
+  if (reader.closest('.hidden, .modal-minimized, [hidden]')) return false;
+  const style = window.getComputedStyle(reader);
+  return style.display !== 'none' && style.visibility !== 'hidden';
+}
+
 // Returns { uid, folder, account, subject, from } for the email the user
 // is most likely referring to — the last reader they interacted with, then
 // any open reader-modal as a fallback. Returns null when no email reader
-// is open. Exported below for chat.js to read on submit.
+// is visible. Minimized readers stay out of chat context until reopened.
+// Exported below for chat.js to read on submit.
 function _getActiveEmailContext() {
   const candidates = [];
-  if (_activeEmailReaderForSelectAll && _activeEmailReaderForSelectAll.isConnected) {
+  if (_emailReaderVisible(_activeEmailReaderForSelectAll)) {
     candidates.push(_activeEmailReaderForSelectAll);
   }
   // Visible reader-tab modals (popped-out windows).
   document.querySelectorAll('.modal[id^="email-reader-"]:not(.hidden):not(.modal-minimized) .email-card-reader').forEach(el => candidates.push(el));
-  // Expanded inline reader in the library list.
-  document.querySelectorAll('#email-lib-modal:not(.hidden) .doclib-card.email-card-expanded .email-card-reader').forEach(el => candidates.push(el));
+  // Visible expanded inline reader in the library list.
+  document.querySelectorAll('#email-lib-modal:not(.hidden):not(.modal-minimized) .doclib-card.email-card-expanded .email-card-reader').forEach(el => candidates.push(el));
   for (const r of candidates) {
+    if (!_emailReaderVisible(r)) continue;
     const uid = r?.dataset?.emailUid;
     if (uid) {
       return {
@@ -779,6 +788,20 @@ function _applyEmailOptimisticFlag(emails) {
     if (entry) em.is_flagged = entry.value;
   }
   return emails;
+}
+
+export function _syncEmailFavoriteButton(uid, flagged) {
+  const key = String(uid || '').trim();
+  if (!key) return;
+  const buttons = document.querySelectorAll(`#email-lib-grid .doclib-card[data-uid="${CSS.escape(key)}"] .email-card-favorite`);
+  buttons.forEach((btn) => {
+    btn.classList.toggle('active', !!flagged);
+    btn.title = flagged ? 'Unfavorite' : 'Favorite';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', flagged ? 'true' : 'false');
+    const svg = btn.querySelector('svg');
+    if (svg) svg.setAttribute('fill', flagged ? 'currentColor' : 'none');
+  });
 }
 
 function _rememberEmailOptimisticDone(uid, value, ttlMs = 10000) {
@@ -7120,14 +7143,27 @@ function _createCard(em) {
       ev.preventDefault();
       ev.stopPropagation();
       if (moreBtn) {
+        const anchorEl = tagWrap.querySelector('.email-tag') || tagWrap;
+        const anchorLeft = anchorEl.getBoundingClientRect().left;
         const expanded = tagWrap.classList.toggle('email-tags-expanded');
-        moreBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        const normalBtn = tagWrap.querySelector('.email-tags-more:not(.email-tags-more-single)');
+        tagWrap.querySelectorAll('[data-email-tags-more]').forEach(btn => {
+          btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        });
         const pills = tagWrap.querySelectorAll(':scope > .email-tag, :scope > .email-tag-extra');
         if (expanded) {
+          const offsetParent = tagWrap.offsetParent || tagWrap.parentElement || document.body;
+          const parentRect = offsetParent.getBoundingClientRect();
+          const style = getComputedStyle(tagWrap);
+          const inset = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.borderLeftWidth) || 0);
+          tagWrap.style.left = `${anchorLeft - parentRect.left - inset}px`;
+          tagWrap.style.right = 'auto';
           tagWrap.style.flexWrap = 'wrap';
           pills.forEach(pill => { pill.style.display = 'inline-flex'; });
-          moreBtn.style.display = 'inline-flex';
+          if (normalBtn) normalBtn.style.display = 'inline-flex';
         } else {
+          tagWrap.style.left = '';
+          tagWrap.style.right = '';
           tagWrap.style.flexWrap = '';
           pills.forEach(pill => { pill.style.display = ''; });
           moreBtn.style.display = '';
@@ -7164,6 +7200,9 @@ function _createCard(em) {
     const favoritesView = state._libFilter === 'favorites';
     const previousIndex = state._libEmails.findIndex(item => item === em);
     em.is_flagged = next;
+    // An expanded card/reader makes _renderGrid a no-op, so paint the star
+    // directly; otherwise the click appears to do nothing while the email is open.
+    _syncEmailFavoriteButton(em.uid, next);
     // The Favorites mailbox is already a server-filtered snapshot. Remove an
     // unfavorited row locally so the click has immediate, visible feedback.
     if (favoritesView && !next) {
@@ -7177,6 +7216,7 @@ function _createCard(em) {
       _libCacheWriteBack();
     } catch (err) {
       em.is_flagged = !next;
+      _syncEmailFavoriteButton(em.uid, !next);
       if (favoritesView && !next && previousIndex >= 0) {
         state._libEmails.splice(previousIndex, 0, em);
       }

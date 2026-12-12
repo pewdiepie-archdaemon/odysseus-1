@@ -505,11 +505,11 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "youtube_tool",
-            "description": "Read YouTube-specific data without fighting the JS UI. Use for YouTube video comments, transcripts, metadata, or latest video from a channel. For general web lookup use web_search; for interacting with the visible site use private_browser.",
+            "description": "Read YouTube-specific data without fighting the JS UI. Returns full video metadata (description, chapters, tags, stats, caption languages), timestamped transcripts, top comments, or a channel's latest uploads with views. For what a video actually says or covers, use transcript rather than metadata alone. For general web lookup use web_search; for interacting with the visible site use private_browser.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "action": {"type": "string", "enum": ["comments", "transcript", "metadata", "latest_channel_video"], "description": "What YouTube data to retrieve. Use latest_channel_video with max_results for latest N uploads from a channel."},
+                    "action": {"type": "string", "enum": ["comments", "transcript", "metadata", "latest_channel_video"], "description": "What YouTube data to retrieve. metadata returns the full description, chapters, tags, stats and available captions; transcript returns timestamped spoken content; comments returns top comments; latest_channel_video returns latest N uploads with views/durations."},
                     "url": {"type": "string", "description": "YouTube video or channel URL"},
                     "video_url": {"type": "string", "description": "YouTube video URL"},
                     "video_id": {"type": "string", "description": "YouTube video id"},

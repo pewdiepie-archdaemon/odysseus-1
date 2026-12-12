@@ -1,4 +1,4 @@
-"""Odysseus spec: small-model tool router (JEFF-style) for the agent harness.
+"""Odysseus spec: small-model tool router (Sakos-style) for the agent harness.
 
 The router (a 0.8B decision model served by jeff-serve) reads the user's
 message and scores offered tools in one forward pass. The harness may narrow
@@ -368,7 +368,7 @@ async def spec_route_tools_async(
     return (added, decided) if return_decision else added
 
 
-# ---- Ajax Spec: system prompt trimmed to the tools actually offered ----------
+# ---- Sakos: system prompt trimmed to the tools actually offered ----------
 _CORE_PROMPT = (
     "You are Ajax, the assistant in Odysseus. Emit one native tool call, then stop. "
     "After a successful tool result, answer from it; never repeat the same tool with the same arguments."
@@ -450,7 +450,7 @@ def trim_system_prompt(messages: List[Dict[str, Any]], offered: Iterable[str]) -
 
 
 def drop_skills_index(messages: List[Dict[str, Any]], offered: Iterable[str]) -> List[Dict[str, Any]]:
-    """Ajax Spec: omit the ~1000-token skills index unless the skills tool is offered."""
+    """Sakos: omit the ~1000-token skills index unless the skills tool is offered."""
     if "manage_skills" in set(offered or ()):
         return messages
     out = [
@@ -568,7 +568,7 @@ async def route_thinking_async(user_message: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-# ---- Ajax Spec driver: the router picks every step --------------------------------------------------------
+# ---- Sakos driver: the router picks every step --------------------------------------------------------
 def next_action(user_message: str, latest_result: str, schemas: Iterable[Dict[str, Any]],
                 messages: Optional[Iterable[Dict[str, Any]]] = None,
                 disabled_tools: Optional[Set[str]] = None) -> Optional[Dict[str, Any]]:

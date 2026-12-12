@@ -72,6 +72,8 @@ from routes.chat_helpers import (
     resolve_session_auth,
     build_chat_context,
     save_assistant_response,
+    generate_followups,
+    add_browser_followup,
     run_post_response_tasks,
     accumulate_token_usage,
     clean_thinking_for_save,
@@ -2870,6 +2872,15 @@ def setup_chat_routes(
             logger.info("chat→agent auto-escalation: explicit private browser workflow")
         active_doc_id = form_data.get("active_doc_id", "").strip()
         active_doc_state = form_data.get("active_doc_state", "").strip().casefold()
+        # The frontend may keep a minimized document linked for tab continuity,
+        # but only a visible editor may contribute context. Empty state is kept
+        # for legacy clients that never sent a visibility signal.
+        if active_doc_id and active_doc_state in {"minimized", "closed", "hidden", "none"}:
+            logger.info(
+                "[doc-inject] ignoring %s document id=%r",
+                active_doc_state, active_doc_id,
+            )
+            active_doc_id = ""
         # Scoped photo_editor agent context: the Quick Edit popup (and any
         # image-edit chat turn) may carry the open image-editor session id and a
         # canvas snapshot so the editor tool family can drive it in-process.
@@ -5331,6 +5342,12 @@ def setup_chat_routes(
                                         _metrics_to_save = dict(last_metrics)
                                         if thinking_response.strip() and not _metrics_to_save.get("thinking"):
                                             _metrics_to_save["thinking"] = thinking_response.strip()
+                                        _followups = []
+                                        if web_sources and not incognito:
+                                            _followups = add_browser_followup(
+                                                await generate_followups(sess, message, web_sources),
+                                                _metrics_to_save,
+                                            )
                                         _saved_id = save_assistant_response(
                                             sess,
                                             session_manager,
@@ -5342,10 +5359,13 @@ def setup_chat_routes(
                                             rag_sources=ctx.rag_sources,
                                             used_memories=ctx.used_memories,
                                             incognito=incognito,
+                                            followups=_followups,
                                         )
                                         _terminal_saved = True
                                         if _saved_id:
                                             yield f'data: {json.dumps(_render_state.message_saved(_saved_id))}\n\n'
+                                        if _followups:
+                                            yield f'data: {json.dumps({"type": "followups", "data": _followups})}\n\n'
                                         run_post_response_tasks(
                                             sess, session_manager, session, message, _saveable_no_tool_response,
                                             _metrics_to_save, ctx.uprefs, memory_manager, memory_vector, webhook_manager,
@@ -5408,6 +5428,12 @@ def setup_chat_routes(
                                             break
                                 if thinking_response.strip() and not _metrics_to_save.get("thinking"):
                                     _metrics_to_save["thinking"] = thinking_response.strip()
+                                _followups = []
+                                if web_sources and not incognito:
+                                    _followups = add_browser_followup(
+                                        await generate_followups(sess, message, web_sources),
+                                        _metrics_to_save,
+                                    )
                                 _saved_id = save_assistant_response(
                                     sess, session_manager, session, _response_to_save, _metrics_to_save,
                                     character_name=ctx.preset.character_name,
@@ -5415,9 +5441,12 @@ def setup_chat_routes(
                                     rag_sources=ctx.rag_sources,
                                     used_memories=ctx.used_memories,
                                     incognito=incognito,
+                                    followups=_followups,
                                 )
                                 if _saved_id:
                                     yield f'data: {json.dumps(_render_state.message_saved(_saved_id))}\n\n'
+                                if _followups:
+                                    yield f'data: {json.dumps({"type": "followups", "data": _followups})}\n\n'
                                 run_post_response_tasks(
                                     sess, session_manager, session, message, _response_to_save,
                                     _metrics_to_save, ctx.uprefs, memory_manager, memory_vector, webhook_manager,

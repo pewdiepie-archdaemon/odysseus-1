@@ -375,7 +375,7 @@ def _name_vals_close(a: set, b: set) -> bool:
     """True when two name values state the same name: identical, or one is a
     strict refinement of the other where the larger value is a clean name
     (<=4 alphabetic tokens). Guards against merging a username into a fact
-    like 'a server named Odysseus ... with username pewds'."""
+    like 'a server named Odysseus ... with username alice'."""
     if a == b:
         return True
     if not a or not b:

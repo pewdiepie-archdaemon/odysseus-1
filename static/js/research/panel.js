@@ -1590,18 +1590,31 @@ function _setupResearchPickers(pane) {
         <span class="research-picker-current"></span>
         ${_chevronIcon}
       </button>
-      <div class="research-picker-menu" id="${menuId}" role="listbox" hidden></div>
+      <div class="research-picker-menu" id="${menuId}" role="listbox" hidden>
+        <div class="research-picker-search-row">
+          <input type="search" class="research-picker-search" placeholder="Search models…" autocomplete="off" aria-label="Search models">
+        </div>
+        <div class="research-picker-options"></div>
+      </div>
     `;
     select.insertAdjacentElement('afterend', picker);
 
     const button = picker.querySelector('.research-picker-btn');
     const current = picker.querySelector('.research-picker-current');
     const menu = picker.querySelector('.research-picker-menu');
+    const searchRow = picker.querySelector('.research-picker-search-row');
+    const searchInput = picker.querySelector('.research-picker-search');
+    const optionsEl = picker.querySelector('.research-picker-options');
+    const searchable = id === 'research-model' || id === 'research-endpoint';
+    searchRow.hidden = !searchable;
+    let query = '';
     let unregister = () => {};
     const close = () => {
       menu.hidden = true;
       picker.classList.remove('open');
       button.setAttribute('aria-expanded', 'false');
+      query = '';
+      searchInput.value = '';
       unregister();
       unregister = () => {};
     };
@@ -1617,7 +1630,8 @@ function _setupResearchPickers(pane) {
       picker.classList.add('open');
       button.setAttribute('aria-expanded', 'true');
       unregister = bindMenuDismiss(menu, close, e => picker.contains(e.target));
-      menu.querySelector('.active')?.focus();
+      if (searchable && window.innerWidth >= 768) searchInput.focus();
+      else menu.querySelector('.active')?.focus();
     };
     const selectValue = (value) => {
       if (select.value !== value) {
@@ -1633,12 +1647,19 @@ function _setupResearchPickers(pane) {
       if (!selected) return;
       const icon = _researchPickerIcon(id, selected.value);
       current.innerHTML = `${icon ? `<span class="research-picker-icon">${icon}</span>` : ''}<span class="research-picker-label">${_esc(selected.textContent)}</span>`;
-      menu.innerHTML = Array.from(select.options).map(option => {
-        const optionIcon = _researchPickerIcon(id, option.value);
-        const active = option.value === select.value ? ' active' : '';
-        const safeValue = _esc(option.value).replace(/"/g, '&quot;');
-        return `<button type="button" class="research-picker-option${active}" role="option" aria-selected="${option.value === select.value}" data-value="${safeValue}">${optionIcon ? `<span class="research-picker-icon">${optionIcon}</span>` : ''}<span>${_esc(option.textContent)}</span><span class="research-picker-check">&#10003;</span></button>`;
-      }).join('');
+      const q = query.trim().toLowerCase();
+      const matches = Array.from(select.options).filter(option => {
+        if (!q) return true;
+        return `${option.textContent} ${option.value}`.toLowerCase().includes(q);
+      });
+      optionsEl.innerHTML = matches.length
+        ? matches.map(option => {
+            const optionIcon = _researchPickerIcon(id, option.value);
+            const active = option.value === select.value ? ' active' : '';
+            const safeValue = _esc(option.value).replace(/"/g, '&quot;');
+            return `<button type="button" class="research-picker-option${active}" role="option" aria-selected="${option.value === select.value}" data-value="${safeValue}">${optionIcon ? `<span class="research-picker-icon">${optionIcon}</span>` : ''}<span>${_esc(option.textContent)}</span><span class="research-picker-check">&#10003;</span></button>`;
+          }).join('')
+        : '<div class="research-picker-empty">No matches</div>';
       menu.querySelectorAll('.research-picker-option').forEach(optionButton => {
         optionButton.addEventListener('click', e => {
           e.preventDefault();
@@ -1670,6 +1691,25 @@ function _setupResearchPickers(pane) {
       }
     });
     select.addEventListener('change', refresh);
+    if (searchable) {
+      searchInput.addEventListener('input', () => {
+        query = searchInput.value;
+        refresh();
+      });
+      searchInput.addEventListener('keydown', e => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          menu.querySelector('.research-picker-option')?.focus();
+        } else if (e.key === 'Enter') {
+          const first = menu.querySelector('.research-picker-option');
+          if (first) { e.preventDefault(); first.click(); }
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          close();
+          button.focus();
+        }
+      });
+    }
     const controller = { close, refresh };
     _researchPickers.set(id, controller);
     refresh();

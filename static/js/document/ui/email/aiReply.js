@@ -53,16 +53,8 @@ async function _aiReply(opts = {}) {
     const generationDocId = activeDocId;
     let generationBody = currentBody;
     const generationRich = _emailRichbodyActive();
-    const richDraftSnapshot = () => {
-      if (!generationRich) return '';
-      const clone = generationRich.cloneNode(true);
-      // Focusing an empty reply inserts a caret slot, not a user edit.
-      clone.querySelectorAll('.email-reply-edit-slot').forEach(slot => {
-        if (!slot.textContent.trim() && !slot.querySelector('img,video,audio,iframe,table')) slot.remove();
-      });
-      return clone.innerHTML;
-    };
-    let generationRichHtml = richDraftSnapshot();
+    // Rich editors may normalize programmatic HTML asynchronously, so user
+    // edits are detected by the input listener instead of a DOM snapshot.
     let manuallyEdited = false;
     const markEdited = () => { manuallyEdited = true; };
     textarea.addEventListener('input', markEdited);
@@ -71,8 +63,7 @@ async function _aiReply(opts = {}) {
       generationId === _emailAiReplyGeneration &&
       !manuallyEdited &&
       activeDocId === generationDocId &&
-      textarea.value === generationBody &&
-      (!generationRich || richDraftSnapshot() === generationRichHtml)
+      textarea.value === generationBody
     );
 
     // Use the current chat model
@@ -119,7 +110,6 @@ async function _aiReply(opts = {}) {
         const quote = splitCurrent.quote || '';
         _setEmailBodyText(textarea, text + (quote ? `\n\n${quote}` : ''));
         generationBody = textarea.value;
-        generationRichHtml = richDraftSnapshot();
         return true;
       });
       if (!res.ok) {

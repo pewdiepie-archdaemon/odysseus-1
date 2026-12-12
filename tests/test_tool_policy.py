@@ -216,7 +216,7 @@ def test_sft_web_session_keeps_workspace_clamp_but_native_terminal_is_exempt():
         {"surface": "odysseus-native", "terminal_agent": True},
     )
     assert not al._workspace_tools_disabled_for_request(
-        "pewds", {"surface": "web"}
+        "alice", {"surface": "web"}
     )
 
 

@@ -1986,6 +1986,13 @@ function _hashThinkingContent(el) {
   }
   return String(h);
 }
+// One sticky choice for every thinking drawer: the last time the user opened
+// or folded one decides how all later ones appear ('1' open, '0' folded).
+const THINK_OPEN_PREF_KEY = 'odysseus.thinkingOpenPref';
+function _thinkingOpenPref() {
+  try { return localStorage.getItem(THINK_OPEN_PREF_KEY); } catch { return null; }
+}
+window.__odysseusThinkingPrefOpen = () => _thinkingOpenPref() === '1';
 function _setThinkingExpanded(content, toggle, header, expanded) {
   if (!content || !toggle) return;
   content.classList.toggle('expanded', expanded);
@@ -2060,7 +2067,19 @@ document.addEventListener('click', function(e) {
   if (!content || !toggle) return;
 
   const willExpand = !content.classList.contains('expanded');
-  _setThinkingExpanded(content, toggle, header, willExpand);
+  const liveLabel = header.querySelector('.live-think-header-text');
+  if (liveLabel) {
+    // Live drawer: while the model is still thinking its header is the running
+    // status, so only flip classes; once done, swap View/Hide like the others.
+    content.classList.toggle('expanded', willExpand);
+    toggle.classList.toggle('expanded', willExpand);
+    if (/^(View|Hide) thinking process$/.test(liveLabel.textContent || '')) {
+      liveLabel.textContent = (willExpand ? 'Hide' : 'View') + ' thinking process';
+    }
+  } else {
+    _setThinkingExpanded(content, toggle, header, willExpand);
+  }
+  try { localStorage.setItem(THINK_OPEN_PREF_KEY, willExpand ? '1' : '0'); } catch {}
 
   // Persist by content hash so the choice survives a refresh.
   const hash = _hashThinkingContent(content);
@@ -2083,14 +2102,19 @@ document.addEventListener('click', function(e) {
       ? [root]
       : [...root.querySelectorAll('.thinking-section')];
     if (!sections.length) return;
+    const pref = _thinkingOpenPref();
+    if (pref === '0') return;
     const set = _loadExpandedSet();
-    if (!set.size) return;
+    if (pref !== '1' && !set.size) return;
     for (const sec of sections) {
       const content = sec.querySelector('.thinking-content');
       if (!content) continue;
       if (content.classList.contains('expanded')) continue;
-      const hash = _hashThinkingContent(content);
-      if (!hash || !set.has(hash)) continue;
+      if (sec.querySelector('.live-think-header-text')) continue;
+      if (pref !== '1') {
+        const hash = _hashThinkingContent(content);
+        if (!hash || !set.has(hash)) continue;
+      }
       const header = sec.querySelector('.thinking-header[data-thinking-id]');
       const id = header?.dataset.thinkingId;
       const toggle = id ? document.getElementById(id + '-toggle') : null;

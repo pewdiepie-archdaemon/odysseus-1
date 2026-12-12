@@ -1269,6 +1269,138 @@ select.settings-select {
   border-color: var(--red);
 }
 
+/* AI Defaults: searchable replacement for native <select>. The native select
+   stays in the DOM as the source of truth for existing settings handlers. */
+.searchable-select {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 100%;
+}
+.searchable-select-native {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.searchable-select-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.searchable-select-btn:hover,
+.searchable-select-btn.open {
+  border-color: color-mix(in srgb, var(--red) 55%, var(--border));
+}
+.searchable-select-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.searchable-select-caret {
+  flex: 0 0 auto;
+  display: inline-flex;
+  opacity: 0.6;
+}
+.searchable-select-caret svg { width: 10px; height: 10px; }
+.searchable-select-menu {
+  position: absolute;
+  z-index: 1200;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  min-width: 210px;
+  max-width: min(420px, 92vw);
+  padding: 4px;
+  background: var(--panel, var(--bg));
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.24);
+}
+.searchable-select-search-row { padding: 2px 2px 4px; }
+.searchable-select-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+.searchable-select-search:focus {
+  outline: none;
+  border-color: var(--red);
+}
+.searchable-select-list {
+  max-height: 250px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.searchable-select-option {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--fg);
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.searchable-select-option:hover,
+.searchable-select-option.kb-active {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.searchable-select-option.selected {
+  color: var(--red);
+  font-weight: 600;
+}
+.searchable-select-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.searchable-select-empty {
+  padding: 8px;
+  font-size: 11px;
+  text-align: center;
+  opacity: 0.55;
+}
+.settings-fallback-row > .searchable-select {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.settings-fallback-row > .searchable-select:first-child {
+  flex-basis: 128px;
+  max-width: 34%;
+}
+
 /* A picker with nothing to pick isn't a menu. Keep the current value visible
    but don't open a pointless native dropdown on click. */
 .settings-panels select:has(> option:only-of-type),

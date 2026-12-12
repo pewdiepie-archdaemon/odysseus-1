@@ -3412,23 +3412,6 @@ details a:hover {
 .msg.msg-user {
   animation-name: msg-smooth-in-right;
 }
-/* Carry the active theme accent into the user bubble. A deep accent fill with
-   a bright accent border reads as the theme colour; body text switches to
-   white so it stays legible. Queued bubbles keep their dashed pending look. */
-.msg.msg-user:not(.msg-user-queued) {
-  background-color: color-mix(in srgb, var(--red) 25%, #000);
-  border-color: var(--red);
-}
-.msg.msg-user:not(.msg-user-queued) .body {
-  color: #fff;
-}
-.msg.msg-user:not(.msg-user-queued) .msg-footer,
-.msg.msg-user:not(.msg-user-queued) .msg-action-btn,
-.msg.msg-user:not(.msg-user-queued) .footer-copy-btn,
-.msg.msg-user:not(.msg-user-queued) .regen-btn,
-.msg.msg-user:not(.msg-user-queued) .fork-btn {
-  color: rgba(255, 255, 255, 0.9);
-}
 .msg ::selection,
 .msg::selection {
   /* Use the real property name and keep a solid accent fallback: some mobile

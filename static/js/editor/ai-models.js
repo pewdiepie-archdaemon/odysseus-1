@@ -121,7 +121,7 @@ export function isHostedEditEndpoint(endpoint) {
   if (host === 'localhost' || host === '::1' || host === 'host.docker.internal') return false;
   if (host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan')) return false;
   if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) return false;
-  // Tailscale/CGNAT range 100.64.0.0/10 — the local GPU boxes live here.
+  // Private CGNAT range.
   if (/^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host)) return false;
   const m = host.match(/^172\.(\d+)\./);
   if (m && Number(m[1]) >= 16 && Number(m[1]) <= 31) return false;

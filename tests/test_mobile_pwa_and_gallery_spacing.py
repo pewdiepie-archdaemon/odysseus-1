@@ -55,4 +55,4 @@ def test_gallery_cards_use_padding_box_square_without_aspect_ratio():
     assert "padding-top: 100%" in square
     assert ".gallery-card > img," in square
     assert "position: absolute" in square
-    assert "/static/css/09-gallery.css?v=20261127gallerysquare2" in INDEX
+    assert "/static/css/09-gallery.css?v=20261207userbubble1" in INDEX

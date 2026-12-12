@@ -13,12 +13,12 @@ import Storage from './storage.js';
 import uiModule from './ui.js?v=20261121spacefix1';
 import sessionModule from './sessions.js';
 import modelsModule from './models.js';
-import chatRenderer from './chatRenderer.js?v=20261205eventsmorecalendar1';
+import chatRenderer from './chatRenderer.js?v=20261211followups1';
 import spinnerModule from './spinner.js';
 import themeModule from './theme.js?v=20261119appicon1';
 import documentModule from './document.js?v=20261202recipientdraft2';
 import workspaceModule from './workspace.js?v=20261203workspacemenu1';
-import settingsModule from './settings.js?v=20261205bubbleactions2';
+import settingsModule from './settings.js?v=20261206gallerydefaults1';
 import cookbookModule from './cookbook.js';
 import { EVAL_PROMPTS } from './compare/index.js?v=20260909mobilepaneaddscroll1';
 import { PROVIDER_DEVICE_FLOWS, formatDeviceFlowError, runProviderDeviceFlow } from './providerDeviceFlow.js';
@@ -2049,7 +2049,7 @@ const _AUTO_LOOKUP_STOPWORDS = new Set([
   'is','are','was','were','be','been','being','am','do','does','did','can','could','would','should','will','shall','may','might','must',
   'i','im','me','my','we','our','you','your','he','she','it','they','them','their','this','that','these','those','here','there',
   'what','who','when','where','why','how','which','whose','please','just','really','very','some','any','not','no','yes','ok','okay',
-  'hello','hi','hey','thanks','thank','morning','evening','today','tomorrow','yesterday','now','current','time','date','day','lol','test'
+  'hello','hi','hey','yo','sup','howdy','thanks','thank','morning','evening','today','tomorrow','yesterday','now','current','time','date','day','lol','test'
 ]);
 
 function _autoLookupBareTarget(value) {
@@ -2108,6 +2108,12 @@ function _autoLookupMatches(query, result) {
 
 async function _fetchSearchPayload(query, limit = 3, timeoutMs = 8000, options = {}) {
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const externalSignal = options.signal || null;
+  const forwardAbort = () => { try { controller?.abort(); } catch (_) {} };
+  if (externalSignal) {
+    if (externalSignal.aborted) forwardAbort();
+    else externalSignal.addEventListener('abort', forwardAbort, { once: true });
+  }
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
     const body = { query, limit };
@@ -2118,7 +2124,7 @@ async function _fetchSearchPayload(query, limit = 3, timeoutMs = 8000, options =
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      signal: controller?.signal,
+      signal: controller?.signal || externalSignal || undefined,
     });
     const data = await res.json().catch(() => null);
     if (!res.ok || data?.error) {
@@ -2127,14 +2133,15 @@ async function _fetchSearchPayload(query, limit = 3, timeoutMs = 8000, options =
     return data || {};
   } finally {
     if (timer) clearTimeout(timer);
+    externalSignal?.removeEventListener?.('abort', forwardAbort);
   }
 }
 
-async function _fetchTopResult(query, timeoutMs = 8000) {
+async function _fetchTopResult(query, timeoutMs = 8000, signal = null) {
   // Instant lookup is only a shortcut for a query that already matches the
   // domain/RAG vector store. Unknown queries stay with the agent, which
   // decides whether to call web_search.
-  const data = await _fetchSearchPayload(query, 3, timeoutMs, { requireDomain: true });
+  const data = await _fetchSearchPayload(query, 3, timeoutMs, { requireDomain: true, signal });
   if (!data?.domain) return null;
   const results = Array.isArray(data?.results) ? data.results : [];
   return results.find(item => _safeHttpUrl(item?.url)) || null;
@@ -2218,7 +2225,6 @@ function _topResultMarkup(query, top, ctx, extras = [], options = {}) {
 }
 
 function _wireQuickLookupImages(reply, query) {
-  uiModule.setAutoScroll?.(false);
   if (!reply || !reply.body) return;
   const btn = reply.body.querySelector('[data-quick-lookup-images]');
   const panel = reply.body.querySelector('[data-quick-lookup-image-results]');
@@ -2674,11 +2680,11 @@ function _wireQuickLookupMore(reply, query, top) {
   }
 }
 
-export async function autoQuickLookup(value) {
+export async function autoQuickLookup(value, options = {}) {
   const target = _autoLookupTarget(value);
   if (!target) return null;
   try {
-    const top = await _fetchTopResult(target, 5000);
+    const top = await _fetchTopResult(target, 5000, options.signal || null);
     if (!top || !_autoLookupMatches(target, top)) return null;
     return { query: target, top };
   } catch (_) {

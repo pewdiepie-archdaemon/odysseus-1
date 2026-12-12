@@ -74,8 +74,8 @@ def test_chat_links_open_preview_before_navigation():
     assert "anchor.target = '_blank'" in js
     assert "window.open" not in js
     assert "linkPreview.js?v=20261204preloadlinks1" in app
-    assert "app.js?v=20261205livededupe1" in index
-    assert "app.js?v=20261205livededupe1" in sw
+    assert "app.js?v=20261207userbubble1" in index
+    assert "app.js?v=20261207userbubble1" in sw
 
 
 def test_link_preview_open_action_is_rendered_above_media():

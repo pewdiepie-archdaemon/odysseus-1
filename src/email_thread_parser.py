@@ -31,7 +31,7 @@ from typing import Any
 # Bump whenever the parser's output shape or splitting rules change. The
 # cache layer wraps turns as {"v": THREAD_PARSER_VERSION, "turns": [...]}
 # and treats anything with a different version as stale.
-THREAD_PARSER_VERSION = 8
+THREAD_PARSER_VERSION = 9
 
 # ── Locale tables (same as static/js/emailLibrary.js _TALON_*) ──
 
@@ -719,6 +719,11 @@ def parse_thread(body_html: str | None, body_text: str | None) -> list[dict[str,
     if isinstance(body_html, str) and body_html:
         out = _parse_html(body_html)
         if out:
+            # Gmail compose wrappers can contain ordinary content in nested
+            # gmail_quote/gmail_attr divs. If no turn has a real attribution,
+            # these are layout wrappers, not quoted replies.
+            if not any((t.get("meta") or "").strip() for t in out):
+                return None
             return out
     if isinstance(body_text, str) and body_text:
         return _parse_plaintext(body_text)

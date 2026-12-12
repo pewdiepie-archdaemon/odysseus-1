@@ -29,6 +29,22 @@ def test_research_settings_use_custom_pickers_and_shared_provider_icons():
     assert "top: 0;" in first_picker_offset
 
 
+def test_research_model_and_endpoint_pickers_support_search():
+    panel = (ROOT / "static/js/research/panel.js").read_text(encoding="utf-8")
+    style = app_css()
+
+    assert 'class="research-picker-search-row"' in panel
+    assert '<input type="search" class="research-picker-search"' in panel
+    assert "const searchable = id === 'research-model' || id === 'research-endpoint';" in panel
+    assert "searchRow.hidden = !searchable;" in panel
+    assert "searchInput.addEventListener('input'" in panel
+    assert ".toLowerCase().includes(q)" in panel
+    assert '<div class="research-picker-empty">No matches</div>' in panel
+    assert ".research-picker-search-row" in style
+    assert ".research-picker-search" in style
+    assert ".research-picker-empty" in style
+
+
 def test_completed_research_keeps_primary_and_utility_actions_visible_without_format_icon():
     panel = (ROOT / "static/js/research/panel.js").read_text(encoding="utf-8")
 

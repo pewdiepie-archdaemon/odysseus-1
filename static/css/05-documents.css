@@ -928,15 +928,22 @@
 }
 .doc-source-insert {
   display: none;
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 9rem;
+  max-width: 8.5rem;
+  height: 20px;
+  box-sizing: border-box;
+  margin-left: 6px;
+  position: relative;
+  top: 0;
   background: var(--bg);
   color: var(--fg);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  padding: 2px 4px;
+  border-radius: 4px;
+  padding: 0 3px;
   font: inherit;
-  font-size: 11px;
+  font-size: 10px;
+  line-height: 18px;
 }
 .doc-md-toolbar.md-write-active:not(.md-visual-active) .doc-source-insert {
   display: block;

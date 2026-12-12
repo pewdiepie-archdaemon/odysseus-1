@@ -5,7 +5,7 @@
 
 import spinnerModule from './spinner.js';
 import sessionModule from './sessions.js';
-import { initEmailLibrary, openEmailLibrary, closeEmailLibrary, isOpen as isLibOpen, prewarmEmailLibrary, prewarmUnreadEmails } from './emailLibrary.js?v=20261205bubbleactions2';
+import { initEmailLibrary, openEmailLibrary, openEmailFromTool, closeEmailLibrary, isOpen as isLibOpen, prewarmEmailLibrary, prewarmUnreadEmails } from './emailLibrary.js?v=20261205bubbleactions2';
 import * as Modals from './modalManager.js';
 import { applyEdgeDock } from './modalSnap.js';
 import { buildReplyAllCc, extractEmail } from './emailLibrary/replyRecipients.js';
@@ -50,7 +50,7 @@ function _withoutMyAddresses(raw, myAddresses) {
 function _openCalendarEventFromEmail(uid) {
   const target = String(uid || '').trim();
   if (!target) return;
-  import('./calendar.js?v=20260914emailsource11').then(mod => {
+  import('./calendar.js?v=20261211emailsource1').then(mod => {
     const open = mod.openCalendarTo || (mod.default && mod.default.openCalendarTo);
     if (open) open(target);
   }).catch(() => {});
@@ -320,15 +320,22 @@ function _bindEvents() {
   window.addEventListener('hashchange', _maybeOpenFromHash);
 }
 
-function _maybeOpenFromHash() {
+async function _maybeOpenFromHash() {
   const h = window.location.hash || '';
-  const m = h.match(/^#email=([^:]+):(\d+)/);
+  const m = h.match(/^#email=([^:]+):(\d+)(?::([^:]+))?/);
   if (!m) return;
   const folder = decodeURIComponent(m[1]);
   const uid = m[2];
-  try { openEmailLibrary({ folder, uid }); } catch (e) { console.error(e); }
+  const account = m[3] ? decodeURIComponent(m[3]) : '';
   // Clear the hash so reloads don't reopen
   try { history.replaceState(null, '', window.location.pathname + window.location.search); } catch (_) {}
+  try {
+    await openEmailFromTool({ folder, uid, account });
+    if (!isLibOpen()) openEmailLibrary({ folder, uid, ...(account ? { account_id: account } : {}) });
+  } catch (e) {
+    console.error(e);
+    try { openEmailLibrary({ folder, uid, ...(account ? { account_id: account } : {}) }); } catch (_) {}
+  }
 }
 
 // Tint helper — turns the urgent-email-scanner's max_score into a dot color.

@@ -166,6 +166,133 @@ function initAll() {
 }
 
 
+function _enhanceSearchableSelect(select) {
+  if (!select || select.dataset.searchableReady === '1') return;
+  select.dataset.searchableReady = '1';
+  const wrap = document.createElement('div');
+  wrap.className = 'searchable-select';
+  select.parentNode.insertBefore(wrap, select);
+  wrap.appendChild(select);
+  select.classList.add('searchable-select-native');
+  select.setAttribute('tabindex', '-1');
+
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'searchable-select-btn';
+  btn.setAttribute('aria-haspopup', 'listbox');
+  btn.setAttribute('aria-expanded', 'false');
+  const valueEl = document.createElement('span');
+  valueEl.className = 'searchable-select-value';
+  const caret = document.createElement('span');
+  caret.className = 'searchable-select-caret';
+  caret.setAttribute('aria-hidden', 'true');
+  caret.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>';
+  btn.append(valueEl, caret);
+
+  const menu = document.createElement('div');
+  menu.className = 'searchable-select-menu';
+  menu.style.display = 'none';
+  menu.innerHTML = '<div class="searchable-select-search-row"><input type="search" class="searchable-select-search" placeholder="Search…" autocomplete="off" aria-label="Search options"></div><div class="searchable-select-list" role="listbox"></div><div class="searchable-select-empty" hidden>No matches</div>';
+  const input = menu.querySelector('.searchable-select-search');
+  const list = menu.querySelector('.searchable-select-list');
+  const empty = menu.querySelector('.searchable-select-empty');
+  wrap.append(btn, menu);
+
+  const syncValue = () => {
+    const opt = select.options[select.selectedIndex];
+    valueEl.textContent = opt ? (opt.textContent || '').trim() : '—';
+    btn.disabled = !!select.disabled;
+  };
+  const close = () => {
+    menu.style.display = 'none';
+    btn.setAttribute('aria-expanded', 'false');
+  };
+  const setActive = (el) => {
+    list.querySelectorAll('.kb-active').forEach(n => n.classList.remove('kb-active'));
+    if (el) { el.classList.add('kb-active'); el.scrollIntoView({ block: 'nearest' }); }
+  };
+  const choose = (index) => {
+    const opt = select.options[index];
+    if (!opt || opt.disabled) return;
+    select.value = opt.value;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    syncValue();
+    close();
+    btn.focus();
+  };
+  const renderList = () => {
+    const q = input.value.trim().toLowerCase();
+    list.innerHTML = '';
+    let shown = 0;
+    Array.from(select.options).forEach((opt, index) => {
+      const label = (opt.textContent || '').trim();
+      if (!q || `${label} ${opt.value}`.toLowerCase().includes(q)) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'searchable-select-option' + (opt.value === select.value ? ' selected' : '');
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', opt.value === select.value ? 'true' : 'false');
+        item.dataset.index = String(index);
+        item.disabled = !!opt.disabled;
+        item.textContent = label || '—';
+        item.addEventListener('click', () => choose(index));
+        list.appendChild(item);
+        shown++;
+      }
+    });
+    empty.hidden = shown > 0;
+  };
+  const openMenu = () => {
+    if (select.disabled) return;
+    input.value = '';
+    renderList();
+    menu.style.display = '';
+    btn.setAttribute('aria-expanded', 'true');
+    btn.classList.add('open');
+    requestAnimationFrame(() => {
+      if (window.innerWidth < 768) input.focus({ preventScroll: true });
+      const selected = list.querySelector('.searchable-select-option.selected');
+      if (selected) setActive(selected);
+    });
+  };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (menu.style.display === 'none') openMenu();
+    else close();
+  });
+  btn.addEventListener('keydown', (e) => {
+    if (['Enter', ' ', 'ArrowDown'].includes(e.key)) { e.preventDefault(); openMenu(); }
+    else if (e.key === 'Escape') close();
+  });
+  menu.addEventListener('click', (e) => e.stopPropagation());
+  input.addEventListener('input', renderList);
+  menu.addEventListener('keydown', (e) => {
+    const items = Array.from(list.querySelectorAll('.searchable-select-option:not(:disabled)'));
+    const cur = items.findIndex(n => n.classList.contains('kb-active'));
+    if (e.key === 'Escape') { e.preventDefault(); close(); btn.focus(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!items.length) return;
+      const next = e.key === 'ArrowDown'
+        ? (cur < items.length - 1 ? cur + 1 : 0)
+        : (cur > 0 ? cur - 1 : items.length - 1);
+      setActive(items[next]);
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const active = items.find(n => n.classList.contains('kb-active')) || items[0];
+      if (active) active.click();
+    }
+  });
+  document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
+  select.addEventListener('change', syncValue);
+  new MutationObserver(syncValue).observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  syncValue();
+}
+
+function enhanceAiDefaultSelects(panel) {
+  panel.querySelectorAll('select.settings-select:not([data-searchable-ready])').forEach(_enhanceSearchableSelect);
+}
+
 function initAiDefaultsGallery() {
   const panel = modalEl?.querySelector('[data-settings-panel="ai"]');
   if (!panel || panel.dataset.aiGalleryReady === '1') return;
@@ -240,6 +367,8 @@ function initAiDefaultsGallery() {
     if (!panel.classList.contains('hidden')) refresh();
   }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   [0, 500, 1500].forEach(delay => setTimeout(refresh, delay));
+  enhanceAiDefaultSelects(panel);
+  new MutationObserver(() => enhanceAiDefaultSelects(panel)).observe(panel, { childList: true, subtree: true });
   panel.dataset.aiGalleryReady = '1';
   refresh();
 }

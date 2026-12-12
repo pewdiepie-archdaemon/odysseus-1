@@ -37,6 +37,7 @@ import {
   _requireSuccessfulEmailMutation,
   _showEmailDeleteOverlay,
   _syncEmailDoneState,
+  _syncEmailFavoriteButton,
   _syncEmailReadState,
   _toggleCardPreview,
 } from './index.js?v=20261205bubbleactions2';
@@ -98,6 +99,7 @@ async function _applyEmailFlagAction(em, next) {
   const before = !!em.is_flagged;
   em.is_flagged = !!next;
   _rememberEmailOptimisticFlag(em.uid, !!next);
+  _syncEmailFavoriteButton(em.uid, !!next);
   _renderGrid();
   _libCacheWriteBack();
   try {
@@ -107,6 +109,7 @@ async function _applyEmailFlagAction(em, next) {
   } catch (err) {
     em.is_flagged = before;
     _rememberEmailOptimisticFlag(em.uid, before);
+    _syncEmailFavoriteButton(em.uid, before);
     _renderGrid();
     _libCacheWriteBack();
     showToast?.(err?.message || 'Could not update favorite');

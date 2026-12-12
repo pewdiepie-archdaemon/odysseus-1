@@ -2036,6 +2036,10 @@ body:not(.doc-find-active) .doc-code-syntax:not(.diff-mode) .doc-editor-textarea
 }
 .email-tags-more svg { display: block; flex: 0 0 auto; }
 .email-tags-expanded .email-tags-more svg { transform: rotate(180deg); }
+.email-card-tags .email-tags-more.email-tags-more-single { display: none; }
+.email-card-tags.email-tags-mini:not(.email-tags-expanded) .email-tags-more.email-tags-more-single { display: inline-flex; }
+.email-card-tags.email-tags-mini:not(.email-tags-expanded) > .email-tags-more:not(.email-tags-more-single) { display: none; }
+.email-card-tags.email-tags-expanded .email-tags-more.email-tags-more-single { display: none; }
 .email-tags-toggle-inline {
   position: absolute;
   right: 94px;

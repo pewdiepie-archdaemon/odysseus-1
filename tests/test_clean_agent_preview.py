@@ -6,8 +6,41 @@ import jsonschema
 import pytest
 import re
 
-from src.clean_agent_preview import conversation, readonly_call, preview_call_allowed, evaluate_preview_call, authorized_write_families, compact_schemas, normalize_preview_function_args, normalize_preview_call_args, private_browser_dom_batch, private_browser_state_transition, private_browser_success_repeat_limit, stream_preview, denied_response, execution_has_write_effect, requests_mutation, claims_completion, recent_successful_write_families, scope_preview_contract, multimodal_image_count, attachment_reference_count, active_document_context_message, active_email_context_message, targets_active_editor, active_editor_whole_draft_request, active_editor_suggestion_request, scope_active_editor_contract, native_execution_limits, interactive_execution_limit, runtime_required_artifacts, execution_targets_required_artifact, artifact_completion_python_code_error, artifact_completion_tool_schemas, required_artifact_completion_tool_choice, document_suggestions_event, document_suggestion_quality_error, required_read_tool_choice, required_active_editor_tool_choice, sealed_read_arguments, email_identifier_error, requested_item_limit, contract_item_limit, notes_terminal_response, documents_terminal_response, shell_listing_terminal_response, shell_output_terminal_response, direct_shell_output_request, ui_panel_terminal_response, ui_toggle_state_result, calendar_terminal_response, memory_terminal_response, tasks_terminal_response, task_list_requires_synthesis, skills_terminal_response, cookbook_servers_terminal_response, prior_short_answer_for_no_tool_summary, prior_collection_repeat_answer, prior_failed_operation_answer, prior_cookbook_server_answer, prior_workspace_path_answer, prior_web_source_answer, bounded_web_evidence_answer, inherit_referential_read_arguments, normalized_search_intent, requested_web_source_links, web_source_links, requested_web_link_limit, preserve_requested_web_recency, ground_referenced_note_content, note_search_result_empty, note_referent_error, research_referent_error, private_browser_open_url, private_browser_effective_url, web_fetch_observation_is_boilerplate, broad_current_web_request, record_tool_execution, align_structured_tool_history, provider_request_messages, provider_compatible_tool_choice_request, offered_tool_alias, dependent_write_prerequisite_error, bounded_research_tool_policy, retrieved_source_urls, serialize_required_email_attachment_chain
+from src.clean_agent_preview import conversation, readonly_call, preview_call_allowed, evaluate_preview_call, authorized_write_families, compact_schemas, normalize_preview_function_args, normalize_preview_call_args, private_browser_dom_batch, private_browser_state_transition, private_browser_success_repeat_limit, stream_preview, denied_response, execution_has_write_effect, requests_mutation, claims_completion, recent_successful_write_families, scope_preview_contract, multimodal_image_count, attachment_reference_count, active_document_context_message, active_email_context_message, email_writing_turn, without_email_write_schemas, targets_active_editor, active_editor_whole_draft_request, active_editor_suggestion_request, scope_active_editor_contract, native_execution_limits, interactive_execution_limit, runtime_required_artifacts, execution_targets_required_artifact, artifact_completion_python_code_error, artifact_completion_tool_schemas, required_artifact_completion_tool_choice, document_suggestions_event, document_suggestion_quality_error, required_read_tool_choice, required_active_editor_tool_choice, sealed_read_arguments, email_identifier_error, requested_item_limit, contract_item_limit, notes_terminal_response, documents_terminal_response, shell_listing_terminal_response, shell_output_terminal_response, direct_shell_output_request, ui_panel_terminal_response, ui_toggle_state_result, calendar_terminal_response, memory_terminal_response, tasks_terminal_response, task_list_requires_synthesis, skills_terminal_response, cookbook_servers_terminal_response, prior_short_answer_for_no_tool_summary, prior_collection_repeat_answer, prior_failed_operation_answer, prior_cookbook_server_answer, prior_workspace_path_answer, prior_web_source_answer, bounded_web_evidence_answer, inherit_referential_read_arguments, normalized_search_intent, requested_web_source_links, web_source_links, requested_web_link_limit, preserve_requested_web_recency, ground_referenced_note_content, note_search_result_empty, note_referent_error, research_referent_error, private_browser_open_url, private_browser_effective_url, web_fetch_observation_is_boilerplate, broad_current_web_request, record_tool_execution, align_structured_tool_history, provider_request_messages, provider_compatible_tool_choice_request, offered_tool_alias, dependent_write_prerequisite_error, bounded_research_tool_policy, retrieved_source_urls, serialize_required_email_attachment_chain
 from src.tool_capabilities import capabilities_for_tool
+
+
+def test_email_writing_turn_requires_an_email_request_not_just_tool_availability():
+    assert not email_writing_turn("where is sweden")
+    assert not email_writing_turn("send me a joke")
+    assert email_writing_turn("draft an email to alice about lunch")
+    assert email_writing_turn(
+        "reply saying yes",
+        active_email={"uid": "104", "folder": "INBOX"},
+    )
+    assert not email_writing_turn(
+        "summarize this",
+        active_email={"uid": "104", "folder": "INBOX"},
+    )
+    assert email_writing_turn(
+        "make it warmer",
+        active_document=SimpleNamespace(language="email", title="New email"),
+    )
+    assert email_writing_turn("send it", required_tools={"send_email"})
+
+
+def test_email_write_schemas_are_hidden_without_email_intent():
+    offered = [
+        {"function": {"name": "create_document"}},
+        {"function": {"name": "mcp__email__list_emails"}},
+        {"function": {"name": "mcp__email__draft_email"}},
+        {"function": {"name": "mcp__email__send_email"}},
+        {"function": {"name": "web_search"}},
+    ]
+    visible = without_email_write_schemas(offered)
+    assert [schema["function"]["name"] for schema in visible] == [
+        "create_document", "mcp__email__list_emails", "web_search",
+    ]
 
 
 def test_native_python_write_command_counts_as_successful_write_effect():
@@ -4790,6 +4823,15 @@ def test_ajax_progressive_thinking_follows_the_router_decision():
     assert progressive_thinking_for_turn('ajax_c375', schema, router_think={'think': True})
     assert not progressive_thinking_for_turn('ajax_c375', schema, router_think={'think': False})
     assert not progressive_thinking_for_turn('ajax_c375', schema, router_think={'think': True}, thinking_mode='off')
+    from src.clean_agent_preview import router_think_with_tool_rule
+    # Router picked a file/document tool: reasoning is forced on.
+    assert router_think_with_tool_rule({'tools': ['grep']}, None, {'think': False})['think'] is True
+    assert router_think_with_tool_rule({'tools': ['web_search']}, None, {'think': False}) == {'think': False}
+    assert router_think_with_tool_rule({'tools': []}, None, None) is None
+    # A round that reads web results reasons even when the router said direct.
+    assert progressive_thinking_for_turn('ajax_c375', schema, router_think={'think': False}, web_evidence=True)
+    assert not progressive_thinking_for_turn('ajax_c375', schema, router_think={'think': False},
+                                             web_evidence=True, thinking_mode='off')
     # Other models only get the spec-harness no-tools rule.
     assert not progressive_thinking_for_turn('test-model', schema)
 
@@ -5079,6 +5121,46 @@ async def test_stream_replaces_unsupported_write_completion(monkeypatch):
     assert final == denied_response()
     metrics = next(e['data'] for e in events if e.get('type') == 'metrics')
     assert metrics['clean_v3_turn'] == [{'role': 'assistant', 'content': denied_response()}]
+
+
+@pytest.mark.asyncio
+async def test_streamed_answer_survives_denied_trailing_tool_call(monkeypatch):
+    import src.clean_agent_preview as module
+    answer = (
+        "The note looks good. It is concise, the title is clear, and the structure is easy "
+        "to follow. The main point lands early, which helps a reader scan it quickly."
+    )
+    class Response:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        def raise_for_status(self): pass
+        async def aiter_lines(self):
+            yield 'data: ' + json.dumps({'choices': [{'delta': {'content': answer}}]})
+            yield 'data: ' + json.dumps({'choices': [{'delta': {'tool_calls': [{
+                'index': 0, 'id': 'del', 'function': {
+                    'name': 'manage_notes', 'arguments': '{"action":"delete","id":"x"}',
+                },
+            }]}}]})
+            yield 'data: [DONE]'
+    class Client:
+        def __init__(self, **kwargs): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *args): pass
+        def stream(self, *args, **kwargs): return Response()
+    monkeypatch.setattr(module.httpx, 'AsyncClient', Client)
+    notes = next(s for s in FUNCTION_TOOL_SCHEMAS if s['function']['name'] == 'manage_notes')
+    contract = resolve_full_inventory_contract(schemas=[notes], policy=ToolPolicy())
+    raw = [chunk async for chunk in stream_preview(
+        endpoint_url='http://test', model='test',
+        messages=[{'role': 'user', 'content': 'What are your thoughts on this note?'}],
+        headers={}, turn_contract=contract, session_id='test', owner='test',
+        disabled_tools=set(), tool_policy=ToolPolicy(),
+    )]
+    events = [json.loads(s[6:]) for s in raw if '[DONE]' not in s]
+    final = next(e['content'] for e in events if e.get('type') == 'final_response')
+    assert final.startswith(answer)
+    assert final.endswith('No changes were made.')
+    assert final != denied_response()
 
 
 @pytest.mark.asyncio
@@ -7759,3 +7841,40 @@ def test_turn_authorized_off_pick_calls_are_admitted():
               / 'src' / 'clean_agent_preview.py').read_text()
     assert "[off-pick] admitted call name=%s" in source
     assert "turn_contract = _driver_base_contract" in source
+
+
+def test_router_forces_first_search_only_for_confident_sole_web_search(monkeypatch):
+    from src.clean_agent_preview import router_forces_first_search as f
+    monkeypatch.delenv('ODYSSEUS_SPEC_FORCE_SEARCH', raising=False)
+    monkeypatch.delenv('ODYSSEUS_SPEC_FORCE_SEARCH_MIN_P', raising=False)
+    good = {'choice': 't66', 'tools': ['web_search'], 'top': [('web_search', 0.97)], 'answer_directly': 0.01}
+    assert f(good) is True
+    assert f({**good, 'top': [('web_search', 0.4)]}) is False
+    assert f({**good, 'top': [('web_search', 0.65)]}) is True
+    assert f({**good, 'choice': 'answer_directly'}) is False
+    assert f({**good, 'tools': ['web_search', 'send_email']}) is False
+    assert f({'tools': ['send_email'], 'top': [('send_email', 0.99)]}) is False
+    assert f(None) is False
+    monkeypatch.setenv('ODYSSEUS_SPEC_FORCE_SEARCH', '0')
+    assert f(good) is False
+
+
+def test_thinking_runaway_detects_counting_loops_only():
+    from src.clean_agent_preview import thinking_runaway as f
+    loop = 'Known for ' + ''.join(f'"The Most Extreme Minecraft Video Ever Part {i}", ' for i in range(1, 60))
+    assert f(loop) is True
+    normal = ('The user asks who this person is. The search results mention two people with that name. '
+              'One is a producer with many awards, the other is a video creator. I should check which '
+              'one is meant, then give a short answer with the source. ') * 2 + (
+              'First I will compare the snippets, then decide whether another search is needed, and '
+              'finally write two or three sentences that stick to what the results actually say.')
+    assert f(normal) is False
+    assert f('') is False and f(None) is False
+
+
+def test_thinking_round_temperature_has_a_floor(monkeypatch):
+    from src.clean_agent_preview import thinking_round_temperature as f
+    monkeypatch.delenv('ODYSSEUS_THINK_MIN_TEMP', raising=False)
+    assert f(0.0) == 0.0
+    monkeypatch.setenv('ODYSSEUS_THINK_MIN_TEMP', '0.6')
+    assert f(0.0) == 0.6 and f(None) == 0.6 and f(0.9) == 0.9

@@ -5,7 +5,7 @@ import { formatArchiveAge } from './shared/domain/relativeTime.js';
 import { withClipboardTextarea } from './shared/platform/clipboard.js';
 import Storage from './storage.js';
 import uiModule, { autoResize, styledPrompt } from './ui.js?v=20261121spacefix1';
-import chatRenderer from './chatRenderer.js?v=20261205eventsmorecalendar1';
+import chatRenderer from './chatRenderer.js?v=20261211followups1';
 import { providerLogo } from './providers.js';
 import { initModelPicker, updateModelPicker } from './modelPicker.js?v=20261103imagefix1';
 import themeModule from './theme.js?v=20261119appicon1';
@@ -51,7 +51,7 @@ function _toolSurfaceLabel(mode) {
   const m = String(mode == null ? '' : mode).toLowerCase();
   if (m === 'full') return 'Regular tools';
   if (m === 'compact') return 'Ajax Compact';
-  if (m === 'spec') return 'Ajax Spec (router)';
+  if (m === 'spec') return 'Sakos (router)';
   if (m === 'none') return 'Tools off';
   if (!m) return 'Auto';
   return 'unknown';
@@ -81,6 +81,8 @@ function _buildCopyChatHeader(info) {
   ].join('\n');
 }
 // === end copy-chat header ===
+
+import { buildChatDebugInfo as _buildChatDebugInfo } from './chatDebugInfo.js';
 
 async function _copyChatHeaderFor(s) {
   let version = 'unknown';
@@ -1277,8 +1279,14 @@ function createSessionItem(s) {
           const text = typeof m.content === 'string' ? m.content.trim() : JSON.stringify(m.content);
           return `${label}: ${text}`;
         });
-      const header = await _copyChatHeaderFor(s);
-      const text = header + '\n\n' + lines.join('\n\n');
+      let text;
+      try {
+        const dbg = await _buildChatDebugInfo(s.id);
+        text = dbg.header + '\n\n' + lines.join('\n\n') + (dbg.turns ? '\n\n' + dbg.turns : '');
+      } catch (_dbgErr) {
+        const header = await _copyChatHeaderFor(s);
+        text = header + '\n\n' + lines.join('\n\n');
+      }
       try {
         await navigator.clipboard.writeText(text);
       } catch (_clipErr) {

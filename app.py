@@ -1119,6 +1119,73 @@ async def get_version():
     }
 
 
+_DEBUG_INFO_GIT = None
+
+
+@app.get("/api/debug-info")
+async def get_debug_info():
+    """Non-secret runtime details for the "Copy chat" debug block (key presence only)."""
+    global _DEBUG_INFO_GIT
+    import os
+    import subprocess
+    from datetime import timedelta
+    from core.constants import APP_BUILD_VERSION, APP_SOURCE_COMMIT, APP_VERSION
+    from src.settings import load_settings
+
+    root = os.path.dirname(os.path.abspath(__file__))
+    if _DEBUG_INFO_GIT is None:
+        try:
+            out = subprocess.run(
+                ["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+                capture_output=True, text=True, timeout=5,
+            )
+            _DEBUG_INFO_GIT = bool(out.stdout.strip()) if out.returncode == 0 else None
+        except Exception:
+            _DEBUG_INFO_GIT = None
+
+    def _mtime(rel):
+        try:
+            ts = os.path.getmtime(os.path.join(root, rel))
+        except OSError:
+            return None
+        return datetime.fromtimestamp(ts, timezone.utc).astimezone(
+            timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M JST")
+
+    s = dict(load_settings())
+    key_fields = {
+        "brave": "brave_api_key", "google_pse": "google_pse_key", "tavily": "tavily_api_key",
+        "serper": "serper_api_key", "you_com": "ydc_api_key",
+    }
+    legacy = bool(str(s.get("search_api_key") or "").strip())
+    keys = {p: bool(str(s.get(f) or "").strip()) or (legacy and p != "you_com") for p, f in key_fields.items()}
+    env_names = (
+        "ODYSSEUS_SEARCH_PROVIDER", "ODYSSEUS_SPEC_ROUTER_MODEL", "ODYSSEUS_SPEC_MODE",
+        "ODYSSEUS_SPEC_TOOL_FORMAT", "ODYSSEUS_SPEC_THINK_ROUTER", "ODYSSEUS_SPEC_THINK_MODEL",
+        "ODYSSEUS_SPEC_THINK_MIN_P", "ODYSSEUS_SPEC_FORCE_SEARCH", "ODYSSEUS_SPEC_FORCE_SEARCH_MIN_P",
+        "ODYSSEUS_THINK_AFTER_WEB", "ODYSSEUS_THINK_TOOLS", "ODYSSEUS_THINK_MIN_TEMP",
+        "ODYSSEUS_AJAX_REQUIRED_SEARCH",
+    )
+    return {
+        "app": {
+            "version": APP_VERSION, "build": APP_BUILD_VERSION,
+            "source_commit": APP_SOURCE_COMMIT, "local_changes": _DEBUG_INFO_GIT,
+        },
+        "search": {
+            "provider": os.environ.get("ODYSSEUS_SEARCH_PROVIDER", "").strip().lower()
+            or s.get("search_provider") or "searxng",
+            "fallback_chain": list(s.get("search_fallback_chain") or []),
+            "research_provider": s.get("research_search_provider") or "",
+            "result_count": s.get("search_result_count"),
+            "keys": keys,
+        },
+        "harness": {
+            "updated": _mtime("src/clean_agent_preview.py"),
+            "ui_updated": _mtime("static/js/chat.js"),
+            "env": {k: os.environ[k] for k in env_names if k in os.environ},
+        },
+    }
+
+
 @app.get("/api/busy")
 async def get_busy():
     """Report in-flight heavy work so a deploy can wait instead of dropping it."""

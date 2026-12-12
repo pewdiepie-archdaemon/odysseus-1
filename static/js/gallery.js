@@ -1725,7 +1725,13 @@ function _openDetail(img) {
         ${img.gps ? `<div class="gallery-detail-section"><label>Location</label><div>${img.gps.lat}, ${img.gps.lng}</div></div>` : ''}
         ${aiTags ? `<div class="gallery-detail-section"><label>AI Tags</label><div class="gallery-ai-tags">${aiTags.split(',').map(t => t.trim()).filter(Boolean).map(t => `<button class="gallery-ai-chip gallery-aitag-chip" data-tag-filter="${_esc(t)}" title="AI-generated tag — click to filter to photos tagged “${_esc(t)}”"><span class="gallery-aitag-mark" aria-hidden="true">✦</span>${_esc(t)}</button>`).join('')}</div></div>` : ''}
         <div class="gallery-detail-section">
-          <label>Tags</label>
+          <div class="gallery-detail-tags-head">
+            <label>Tags</label>
+            <span class="gallery-detail-ocr-actions">
+              <button type="button" class="gallery-detail-mini-btn" id="gallery-detail-vlocr" title="Extract visible text with the vision model">VL OCR</button>
+              <button type="button" class="gallery-detail-mini-btn" id="gallery-detail-localocr" title="Extract visible text locally">OCR</button>
+            </span>
+          </div>
           <div class="gallery-ai-tags" id="gallery-user-tag-chips">${userTags.split(',').map(t => t.trim()).filter(Boolean).map(t => `<button class="gallery-ai-chip gallery-user-chip" data-tag-filter="${_esc(t)}" title="Filter to photos tagged “${_esc(t)}”">${_esc(t)}<span class="gallery-tag-x" title="Remove tag" aria-label="Remove tag">×</span></button>`).join('')}</div>
           <div class="gallery-tag-input-wrap">
             <input type="text" class="gallery-tag-input" id="gallery-tag-input"
@@ -1954,6 +1960,53 @@ function _openDetail(img) {
       uiModule.showError(clearMode ? 'Clear failed' : 'AI tagging failed');
     }
   });
+
+  const _runGalleryOcr = async (mode, btn) => {
+    const stage = document.getElementById('gallery-detail-image-wrap') || document.getElementById('gallery-detail-img')?.parentElement;
+    let overlay = null, spinner = null, cleaned = false;
+    const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      try { spinner?.destroy?.(); } catch (_) {}
+      overlay?.remove();
+    };
+    if (stage) {
+      overlay = document.createElement('div');
+      overlay.style.cssText = 'position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;background:color-mix(in srgb, var(--bg) 55%, transparent);z-index:5;';
+      try {
+        spinner = spinnerModule.createWhirlpool(36);
+        spinner.element.style.cssText = 'width:36px;height:36px;margin:0;';
+        overlay.appendChild(spinner.element);
+      } catch (_) {}
+      const label = document.createElement('div');
+      label.textContent = mode === 'local' ? 'Running OCR…' : 'Reading text…';
+      label.style.cssText = 'font-size:11px;opacity:0.7;';
+      overlay.appendChild(label);
+      if (getComputedStyle(stage).position === 'static') stage.style.position = 'relative';
+      stage.appendChild(overlay);
+    }
+    btn.disabled = true;
+    try {
+      const res = await fetch(`${API_BASE}/api/gallery/${img.id}/ocr?mode=${encodeURIComponent(mode)}`, {
+        method: 'POST', credentials: 'same-origin',
+      });
+      const data = await res.json();
+      cleanup();
+      if (!res.ok || !data.ok) throw new Error(data.error || 'OCR failed');
+      img.caption = data.text || '';
+      img.caption_model = data.model || '';
+      uiModule.showToast(mode === 'local' ? 'Local OCR text added' : 'VL OCR text added');
+      _openDetail(img);
+    } catch (e2) {
+      cleanup();
+      uiModule.showError(`OCR failed: ${e2.message || e2}`);
+    } finally {
+      btn.disabled = false;
+      cleanup();
+    }
+  };
+  document.getElementById('gallery-detail-vlocr')?.addEventListener('click', (e) => _runGalleryOcr('vl', e.currentTarget));
+  document.getElementById('gallery-detail-localocr')?.addEventListener('click', (e) => _runGalleryOcr('local', e.currentTarget));
 
   document.getElementById('gallery-download-btn').addEventListener('click', async () => {
     try {
@@ -2261,41 +2314,6 @@ function _makeGalleryDraggable(content) {
 // Re-export the manager for the rail click handler
 import * as Modals from './modalManager.js';
 
-// Module-owned listeners resolve the current picker; closed modals are never retained.
-window.addEventListener('ge-ai-command-model-change', (e) => {
-  let val = (e && e.detail && typeof e.detail.value === 'string') ? e.detail.value : '';
-  const imageModelSelect = document.getElementById('gallery-image-model');
-  if (imageModelSelect && imageModelSelect._modelsReady) {
-    if (val && ![...imageModelSelect.options].some(o => o.value === val)) {
-      if (localStorage.getItem('ge-ai-command-model') === val) localStorage.removeItem('ge-ai-command-model');
-      val = '';
-    }
-    if (imageModelSelect.value !== val) {
-      imageModelSelect.value = val;
-      if (imageModelSelect.value !== val) imageModelSelect.value = '';
-    }
-  }
-  try {
-    if (val) localStorage.setItem('ge-ai-command-model', val);
-    else localStorage.removeItem('ge-ai-command-model');
-  } catch (_) {}
-});
-window.addEventListener('storage', (e) => {
-  const imageModelSelect = document.getElementById('gallery-image-model');
-  if (e && e.key === 'ge-ai-command-model' && imageModelSelect?._modelsReady) {
-    let val = e.newValue || '';
-    if (val && ![...imageModelSelect.options].some(o => o.value === val)) {
-      if (localStorage.getItem('ge-ai-command-model') === val) localStorage.removeItem('ge-ai-command-model');
-      val = '';
-    }
-    if (imageModelSelect.value !== val) {
-      imageModelSelect.value = val;
-      if (imageModelSelect.value !== val) imageModelSelect.value = '';
-    }
-  }
-});
-
-
 export function openGallery() {
   // If already minimized — restore in place, preserve all state
   if (Modals.isRegistered('gallery-modal') && Modals.isMinimized('gallery-modal')) {
@@ -2428,10 +2446,9 @@ export function openGallery() {
           </div>
           <div class="admin-card">
             <h2>Image model</h2>
-            <p class="memory-desc doclib-desc">Model used for AI edits and generated content in the editor (Quick Edit). Shared with the Quick Edit model picker.</p>
-            <select id="gallery-image-model" style="margin-top:8px;width:100%;">
-              <option value="">Loading…</option>
-            </select>
+            <p class="memory-desc doclib-desc">Model used for AI edits and generated content in the editor (Quick Edit). Change it in Settings → AI Defaults → Image Generation.</p>
+            <div class="gallery-image-model-current" id="gallery-image-model-current">Loading…</div>
+            <button type="button" class="ge-vision-link gallery-image-model-link" id="gallery-image-model-link">Open image model settings</button>
           </div>
         </div>
       </div>
@@ -2655,7 +2672,7 @@ export function openGallery() {
   if (visionLink) {
     visionLink.addEventListener('click', (e) => {
       e.preventDefault();
-      import('./settings.js?v=20261205bubbleactions2').then(m => {
+      import('./settings.js?v=20261206gallerydefaults1').then(m => {
         m.open('ai');
         // The gallery modal gets a bumped z-index from modalManager; settings
         // opens with its lower static z-index and lands BEHIND it. Raise it above.
@@ -2674,62 +2691,51 @@ export function openGallery() {
   // and the SAME localStorage key `ge-ai-command-model` (value `<endpoint_id>::<id>`)
   // so the two stay in sync.
   const _GE_MODEL_KEY = 'ge-ai-command-model';
-  const imageModelSelect = document.getElementById('gallery-image-model');
-  if (imageModelSelect) {
+  const imageModelCurrent = document.getElementById('gallery-image-model-current');
+  const imageModelLink = document.getElementById('gallery-image-model-link');
+  if (imageModelLink) {
+    imageModelLink.addEventListener('click', (e) => {
+      e.preventDefault();
+      import('./settings.js?v=20261206gallerydefaults1').then(m => {
+        m.open('ai', { section: 'image-generation' });
+        const sm = document.getElementById('settings-modal');
+        const gm = document.getElementById('gallery-modal');
+        if (sm) {
+          const gz = gm ? (parseInt(getComputedStyle(gm).zIndex) || 0) : 0;
+          sm.style.setProperty('z-index', String(Math.max(gz + 1, 10050)), 'important');
+        }
+      }).catch(() => {});
+    });
+  }
+  if (imageModelCurrent) {
+    let imageModels = [];
+    const _renderImageModel = () => {
+      const saved = localStorage.getItem(_GE_MODEL_KEY) || '';
+      const modelPart = saved.includes('::') ? saved.split('::').pop() : saved;
+      const match = saved
+        ? imageModels.find(m => {
+            const ep = m.endpoint_id ? String(m.endpoint_id) : (m.source === 'local' ? 'local' : '');
+            return (ep ? `${ep}::${m.id}` : m.id) === saved;
+          })
+        : null;
+      imageModelCurrent.textContent = match
+        ? `${match.id} · ${match.provider || ''} (${match.kind || 'edit'})`.trim()
+        : (modelPart || 'Default (configured provider)');
+      imageModelCurrent.title = saved || 'Default (configured provider)';
+    };
     const _fillImageModels = async () => {
       try {
         const r = await fetch(`${API_BASE}/api/editor/image-models`, { credentials: 'same-origin' });
         const data = r.ok ? await r.json() : null;
-        const models = (data && Array.isArray(data.models)) ? data.models : [];
-        const rawSaved = localStorage.getItem(_GE_MODEL_KEY) || '';
-        let saved = rawSaved;
-        imageModelSelect.innerHTML = '';
-        const def = document.createElement('option');
-        def.value = '';
-        def.textContent = 'Default (configured provider)';
-        imageModelSelect.appendChild(def);
-        for (const m of models) {
-          const opt = document.createElement('option');
-          const endpointKey = m.endpoint_id ? String(m.endpoint_id) : (m.source === 'local' ? 'local' : '');
-          opt.value = endpointKey ? `${endpointKey}::${m.id}` : m.id;
-          opt.textContent = `${m.id} · ${m.provider || ''} (${m.kind || 'edit'})`.trim();
-          imageModelSelect.appendChild(opt);
-        }
-        imageModelSelect._modelsReady = true;
-        // Invalidate or migrate legacy localStorage values containing URLs or leading ::
-        if (saved.startsWith('http://') || saved.startsWith('https://') || saved.includes('://') || saved.startsWith('::')) {
-          const modelPart = saved.includes('::') ? saved.split('::').pop() : '';
-          const matching = models.filter(m => m.id === modelPart);
-          if (matching.length === 1) {
-            const epKey = matching[0].endpoint_id ? String(matching[0].endpoint_id) : (matching[0].source === 'local' ? 'local' : '');
-            saved = epKey ? `${epKey}::${matching[0].id}` : matching[0].id;
-          } else {
-            saved = '';
-          }
-          try {
-            if (saved) localStorage.setItem(_GE_MODEL_KEY, saved);
-            else localStorage.removeItem(_GE_MODEL_KEY);
-          } catch (_) {}
-        }
-        imageModelSelect.value = saved;
-        if (imageModelSelect.value !== saved) imageModelSelect.value = '';
-        if (imageModelSelect.value !== rawSaved) {
-          if (imageModelSelect.value) localStorage.setItem(_GE_MODEL_KEY, imageModelSelect.value);
-          else localStorage.removeItem(_GE_MODEL_KEY);
-          window.dispatchEvent(new CustomEvent('ge-ai-command-model-change', { detail: { value: imageModelSelect.value } }));
-        }
-      } catch (e) {
-        imageModelSelect.innerHTML = '<option value="">Default (configured provider)</option>';
-      }
+        imageModels = (data && Array.isArray(data.models)) ? data.models : [];
+      } catch (_) { imageModels = []; }
+      _renderImageModel();
     };
-    imageModelSelect.addEventListener('change', () => {
-      const val = imageModelSelect.value || '';
-      try {
-        if (val) localStorage.setItem(_GE_MODEL_KEY, val);
-        else localStorage.removeItem(_GE_MODEL_KEY);
-      } catch (e) {}
-      window.dispatchEvent(new CustomEvent('ge-ai-command-model-change', { detail: { value: val } }));
-    });
+    try { window.__galleryImageModelAbort?.abort?.(); } catch (_) {}
+    const modelAbort = new AbortController();
+    window.__galleryImageModelAbort = modelAbort;
+    window.addEventListener('storage', (e) => { if (!e.key || e.key === _GE_MODEL_KEY) _renderImageModel(); }, { signal: modelAbort.signal });
+    window.addEventListener('ge-ai-command-model-change', _renderImageModel, { signal: modelAbort.signal });
     _fillImageModels();
   }
 
@@ -2769,8 +2775,12 @@ export function openGallery() {
       }
       const total = listRes.image_ids.length;
       const untagged = listRes.total_untagged || total;
+      const estimated = Number(listRes.estimated_cost_usd);
+      const costText = Number.isFinite(estimated)
+        ? ` Estimated vision cost: ~$${estimated.toFixed(estimated > 0 && estimated < 0.01 ? 4 : 2)}.`
+        : '';
       if (!await uiModule.styledConfirm(
-        `Tag ${total} of ${untagged} untagged photo${total > 1 ? 's' : ''} in ${scope}?`,
+        `Tag ${total} of ${untagged} untagged photo${total > 1 ? 's' : ''} in ${scope}?${costText}`,
         { confirmText: 'Tag All' }
       )) return;
 

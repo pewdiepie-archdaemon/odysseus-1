@@ -15,7 +15,7 @@ import { emailApiUrl } from '../emailShared.js';
 import { showToast } from '../ui.js?v=20261121spacefix1';
 import { state } from './state.js?v=20261205bubbleactions2';
 import { _esc } from './utils.js?v=20261205bubbleactions2';
-import { _wireEmailInlineImages } from './bodyRender.js?v=20261205bubbleactions2';
+import { _wireEmailInlineImages } from './bodyRender.js?v=20261206emaillinkify2';
 import {
   _loadAccounts,
   _loadEmails,

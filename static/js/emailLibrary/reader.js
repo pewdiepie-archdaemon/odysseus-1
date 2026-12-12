@@ -27,7 +27,7 @@ import {
   _safeRenderEmailBody,
   _wireEmailInlineImages,
   _wireEmailScrollBottom,
-} from './bodyRender.js?v=20261205bubbleactions2';
+} from './bodyRender.js?v=20261206emaillinkify2';
 import {
   _acct,
   _emailReaderSkeletonHtml,

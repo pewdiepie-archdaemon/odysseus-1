@@ -9,7 +9,7 @@ import { effectiveTemperature, temperatureHint } from './sessionTemperature.js';
 import Storage from './storage.js';
 import uiModule from './ui.js?v=20261121spacefix1';
 import sessionModule from './sessions.js';
-import chatRenderer, { renderToolIcon, noteEditCommandHtml, linkifyEmailReferences } from './chatRenderer.js?v=20261205eventsmorecalendar1';
+import chatRenderer, { renderToolIcon, noteEditCommandHtml, linkifyEmailReferences } from './chatRenderer.js?v=20261211followups1';
 import { generatedImageResult } from './generatedImageResult.js';
 import chatStream from './chatStream.js?v=20261103imagefix1';
 import { addAITTSButton } from './tts-ai.js?v=20261105ttsscroll1';
@@ -19,9 +19,9 @@ import presetsModule from './presets.js?v=20260908personaname1';
 import fileHandlerModule from './fileHandler.js?v=20260909mobileattachmentedit1';
 import searchModule from './search.js';
 import documentModule from './document.js?v=20261202recipientdraft2';
-import * as emailInbox from './emailInbox.js?v=20261205bubbleactions2';
+import * as emailInbox from './emailInbox.js?v=20261211emailsource1';
 import codeRunnerModule from './codeRunner.js?v=20260831richtexttools91';
-import slashCommands, { initSlashCommands, isCommand, handleSlashCommand, handleSetupInput, handleSetupWizard, typewriterInto } from './slashCommands.js?v=20261205livededupe1';
+import slashCommands, { initSlashCommands, isCommand, handleSlashCommand, handleSetupInput, handleSetupWizard, typewriterInto } from './slashCommands.js?v=20261212quickgreet1';
 import createResearchSynapse from './researchSynapse.js?v=20260910roundlabels2';
 import { createStreamRenderer } from './streamingRenderer.js';
 import { createTurnRendering, startsContinuationRound } from './turnRendering.js?v=20261104searxngkeep1';
@@ -39,7 +39,7 @@ import {
 } from './chatModelProvenance.js';
 import { createTerminalStreamError, isRecoverableStreamError } from './chatStreamErrors.js';
 import { providerLabel, providerBillingUrl } from './providers.js';
-import settingsModule from './settings.js?v=20261205bubbleactions2';
+import settingsModule from './settings.js?v=20261206gallerydefaults1';
 import { loadPanel } from './panels.js?v=20261130wsdefault1';
 import { invalidateSettings } from './appConfig.js';
 
@@ -2150,6 +2150,18 @@ import { invalidateSettings } from './appConfig.js';
     return true;
   }
 
+  if (!window.__odysseusFollowupClickBound) {
+    window.__odysseusFollowupClickBound = true;
+    document.addEventListener('click', (e) => {
+      const chip = e.target.closest?.('.followup-chip');
+      if (!chip) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const q = chip.getAttribute('data-followup') || chip.textContent.trim();
+      if (q) _setComposerAndSend(q);
+    });
+  }
+
   function _sendQueuedWhenIdle(item) {
     if (!item) return;
     const trySend = () => {
@@ -2486,6 +2498,8 @@ import { invalidateSettings } from './appConfig.js';
 
     let _pendingQuickLookup = null;
     let _autoQuickLookupReply = null;
+    let _autoQuickLookupDone = null;
+    let _autoQuickLookupController = null;
 
     const incognitoChkForSend = el('incognito-toggle');
     const isIncognitoForSend = !!(incognitoChkForSend && incognitoChkForSend.checked);
@@ -2819,7 +2833,11 @@ import { invalidateSettings } from './appConfig.js';
       if (!_hasPriorUserMessage && !approvalForSend && autoLookupText && !isCommand(autoLookupText)
           && !_pendingAttachInfo
           && !(_pendingRegenAttachments && _pendingRegenAttachments.length)) {
-        _pendingQuickLookup = slashCommands.autoQuickLookup(autoLookupText);
+        _autoQuickLookupController = new AbortController();
+        _pendingQuickLookup = slashCommands.autoQuickLookup(autoLookupText, {
+          signal: _autoQuickLookupController.signal,
+        });
+        _autoQuickLookupDone = _pendingQuickLookup;
       }
 
       let _userMsgEl = null;
@@ -2985,12 +3003,25 @@ import { invalidateSettings } from './appConfig.js';
       if (activeEmailComposerCtx?.docId) {
         activeDocIdForSend = activeEmailComposerCtx.docId;
       }
+      // A minimized/closed editor keeps its document id for tab linking, but it
+      // must not be sent as chat context or silently auto-saved on send.
+      // isPanelOpen() stays true when the desktop panel is minimized, so also
+      // require the pane to be mounted and not inside a minimized/hidden modal.
+      const _docPaneForSend = document.getElementById('doc-editor-pane');
+      const _docPaneStyleForSend = _docPaneForSend ? window.getComputedStyle(_docPaneForSend) : null;
+      const activeDocVisibleForSend = !!(activeDocIdForSend
+        && documentModule?.isPanelOpen?.()
+        && _docPaneForSend?.isConnected
+        && !_docPaneForSend.closest('.modal-minimized, .hidden')
+        && _docPaneStyleForSend?.display !== 'none'
+        && _docPaneStyleForSend?.visibility !== 'hidden'
+        && _docPaneStyleForSend?.opacity !== '0');
       const shouldSaveActiveDoc = !approvalForSend || (
         approvalForSend.document_id
         && approvalForSend.document_id === activeDocIdForSend
       );
       let documentSaved = true;
-      if (documentModule && activeDocIdForSend && shouldSaveActiveDoc) {
+      if (documentModule && activeDocIdForSend && shouldSaveActiveDoc && activeDocVisibleForSend) {
         try {
           _sendPerf.mark('doc_save_begin');
           documentSaved = await documentModule.saveDocument({
@@ -3008,9 +3039,9 @@ import { invalidateSettings } from './appConfig.js';
         return;
       }
 
-      // Inject document selection context if present
+      // Inject document selection context only from a visibly open editor.
       let finalMsg = msg;
-      if (docSel) {
+      if (docSel && activeDocVisibleForSend) {
         const sels = Array.isArray(docSel) ? docSel : [docSel];
         if (sels.length === 1) {
           const s = sels[0];
@@ -3051,8 +3082,9 @@ import { invalidateSettings } from './appConfig.js';
       if (selectedRouteForSend.endpoint_url) fd.append('selected_endpoint_url', selectedRouteForSend.endpoint_url);
       if (selectedRouteForSend.endpoint_id) fd.append('selected_endpoint_id', selectedRouteForSend.endpoint_id);
       if (ids.length) fd.append('attachments', JSON.stringify(ids));
-      // Auto-save & send active doc ID so the backend sees latest content
-      if (documentModule && activeDocIdForSend && shouldSaveActiveDoc) {
+      // Auto-save & send active doc ID so the backend sees latest content.
+      // Only a visibly open editor may contribute context.
+      if (documentModule && activeDocIdForSend && shouldSaveActiveDoc && activeDocVisibleForSend) {
         if (!approvalForSend) {
           try {
             _sendPerf.mark('doc_silent_save_begin');
@@ -3065,10 +3097,11 @@ import { invalidateSettings } from './appConfig.js';
         fd.append('active_doc_id', activeDocIdForSend);
       }
       // A minimized mobile sheet remains linked to chat even though it is not
-      // visually mounted. An explicit tab close returns no document id.
-      fd.append('active_doc_state', activeDocIdForSend
-        ? (documentModule?.isPanelOpen?.() ? 'visible' : 'minimized')
-        : 'none');
+      // visually mounted. It may still report its linked id, but the backend
+      // treats minimized/closed states as non-context.
+      fd.append('active_doc_state', activeDocVisibleForSend
+        ? 'visible'
+        : (activeDocIdForSend ? 'minimized' : 'none'));
       // Active email context — when an email reader is open, pass its
       // uid/folder/account so "reply", "summarize", "what does this say"
       // resolve to the email the user is actually looking at instead of
@@ -3076,7 +3109,7 @@ import { invalidateSettings } from './appConfig.js';
       try {
         const getEmailCtx = window.__odysseusGetActiveEmailContext;
         const emCtx = typeof getEmailCtx === 'function' ? getEmailCtx() : null;
-        if (activeEmailComposerCtx && activeEmailComposerCtx.sourceUid) {
+        if (activeDocVisibleForSend && activeEmailComposerCtx && activeEmailComposerCtx.sourceUid) {
           fd.append('active_email_uid', String(activeEmailComposerCtx.sourceUid));
           fd.append('active_email_folder', String(activeEmailComposerCtx.sourceFolder || 'INBOX'));
         } else if (emCtx && emCtx.uid) {
@@ -3109,11 +3142,12 @@ import { invalidateSettings } from './appConfig.js';
 	      if (!isAgentMode && workspaceAgentIntent) {
 	        isAgentMode = true;
 	      }
-	      // Auto-escalate to agent mode when a document is open — the user expects
-	      // the AI to see the document and have tools to edit it
-	      if (!isIncognito && !isAgentMode && documentModule && activeDocIdForSend) {
-	        isAgentMode = true;
-	      }
+      // Auto-escalate to agent mode when a document is visibly open — the user
+      // expects the AI to see the document and have tools to edit it. A
+      // minimized editor stays linked but does not force agent mode.
+      if (!isIncognito && !isAgentMode && documentModule && activeDocVisibleForSend) {
+        isAgentMode = true;
+      }
 	      fd.append('mode', isAgentMode ? 'agent' : 'chat');
 	      fd.append('plan_mode', isPlanMode ? 'true' : 'false');
 	      if (!isPlanMode && _pendingApprovedPlan) {
@@ -3433,6 +3467,7 @@ import { invalidateSettings } from './appConfig.js';
       let _sourcesHtml = '';          // Sources box HTML to prepend to body
       let _sourcesExpanded = false;   // Track if user expanded sources during stream
       let _sourcesData = null;        // Raw sources data for rebuilding
+      let _followupsData = null;      // Post-search follow-up suggestions
       let _sourcesType = '';          // 'web' or 'research'
       let _findingsData = null;      // Raw findings data for collapsible box
       const _generatedImagesForTurn = [];
@@ -3455,19 +3490,33 @@ import { invalidateSettings } from './appConfig.js';
       let _savedAssistantMessageId = '';
       const _turnRendering = createTurnRendering({ root: box, start: _streamTurnMarker });
       _settleTurnRendering = () => _turnRendering.settle();
-      function _terminalAnswerHtml(text, body) {
+      function _rememberTerminalThinking(text, elapsed = null) {
+        const think = String(text || '').trim();
+        if (!think) return;
+        _terminalThinkingText = think;
+        _terminalThinkingElapsed = elapsed || null;
+      }
+      function _terminalAnswerHtml(text, body, thinkingText = null, thinkingElapsed = null) {
         const expanded = _sourcesExpanded || !!body?.querySelector('.sources-content.expanded');
+        let source = String(text ?? '');
+        const think = String(thinkingText === null ? _terminalThinkingText : (thinkingText || '')).trim();
+        const elapsed = thinkingElapsed === null ? _terminalThinkingElapsed : thinkingElapsed;
+        if (think && !_suppressThinkingForPersona() && !/<\s*(?:think|thinking|thought)\b/i.test(source)) {
+          source = '<think' + (elapsed ? ` time="${esc(String(elapsed))}"` : '') + '>'
+            + think + '</think>\n\n' + source;
+        }
         return (_sourcesData ? _buildSourcesBox(_sourcesData, _sourcesType, expanded) : '')
-          + markdownModule.processWithThinking(markdownModule.squashOutsideCode(markdownModule.normalizeThinkingMarkup(_streamDisplayText(text, { final: _docFenceOpened }))))
+          + markdownModule.processWithThinking(markdownModule.squashOutsideCode(markdownModule.normalizeThinkingMarkup(_streamDisplayText(source, { final: _docFenceOpened }))))
           + (_findingsData ? chatRenderer.buildFindingsBox(_findingsData) : '');
       }
-      function _renderTerminalAnswer(text, messageId = '', renderOwner, replacementScope, force = false) {
+      function _renderTerminalAnswer(text, messageId = '', renderOwner, replacementScope, force = false, thinkingText = null, thinkingElapsed = null) {
         if (!force && renderOwner && !_turnRendering.accepts({ type: 'final_response', render_owner: renderOwner, replacement_scope: replacementScope })) return false;
         _ensureVisibleRoundForDelta();
         const body = roundHolder?.querySelector('.body');
         if (!body) return false;
+        const html = _terminalAnswerHtml(text, body, thinkingText, thinkingElapsed);
         const result = _turnRendering.render({
-          body, html: _terminalAnswerHtml(text, body), raw: text, messageId, render_owner: renderOwner, replacement_scope: replacementScope, force,
+          body, html, raw: text, messageId, render_owner: renderOwner, replacement_scope: replacementScope, force,
         });
         if (result.changed && window.hljs) body.querySelectorAll('pre code').forEach(block => window.hljs.highlightElement(block));
         if (result.accepted) _turnRendering.settle();
@@ -3498,7 +3547,7 @@ import { invalidateSettings } from './appConfig.js';
           }
           if (!saved || !String(saved.content || '').trim()) return false;
           const scrollSnapshot = uiModule.captureHistoryScroll?.();
-          const rendered = _renderTerminalAnswer(saved.content, _savedAssistantMessageId, saved.metadata?.render_owner, 'turn', true);
+          const rendered = _renderTerminalAnswer(saved.content, _savedAssistantMessageId, saved.metadata?.render_owner, 'turn', true, saved.metadata?.thinking || null, saved.metadata?.thinking_time || null);
           uiModule.restoreHistoryScroll?.(scrollSnapshot);
           if (rendered) _repinChatIfFollowing({ force: true });
           if (rendered) _streamTurnMarker.remove();
@@ -3565,6 +3614,8 @@ import { invalidateSettings } from './appConfig.js';
         _thinkingAnalysisGate.reset();
         _roundDisplayProjector.reset();
         _replyDisplayProjector.reset();
+        _terminalThinkingText = '';
+        _terminalThinkingElapsed = null;
         _docFenceOpened = false;
       }
       const esc = uiModule.esc;
@@ -3918,6 +3969,8 @@ import { invalidateSettings } from './appConfig.js';
       let _liveThinkTokenCount = 0;
       let _liveThinkToggle = null;
       let _liveThinkDomId = null;
+      let _terminalThinkingText = '';
+      let _terminalThinkingElapsed = null;
       let _liveThinkRenderThrottle = null;
       let _liveThinkLatestText = '';
       let _liveThinkTimerId = null;
@@ -3974,6 +4027,12 @@ import { invalidateSettings } from './appConfig.js';
         const nearBottom = !thinkBox || thinkBox.scrollHeight - thinkBox.clientHeight - thinkBox.scrollTop < 80;
         target.style.whiteSpace = 'pre-wrap';
         target.textContent = _liveThinkLatestText;
+        // Keep the header label stable while reasoning. Never copy thinking
+        // text into it: a late throttled commit could otherwise leak reasoning
+        // into the "View thinking process" header after finalization.
+        if (_liveThinkHeader && _liveThinkHeader.isConnected && isThinking) {
+          _liveThinkHeader.textContent = 'Thinking\u2026';
+        }
         if (thinkBox && nearBottom) thinkBox.scrollTop = thinkBox.scrollHeight;
         if (nearBottom) uiModule.scrollHistory();
       }
@@ -4087,6 +4146,8 @@ import { invalidateSettings } from './appConfig.js';
       // Smoothly fold the live thinking drawer before a tool/answer replaces the round.
       function _collapseLiveThinkingSmooth(content = _liveThinkContent) {
         if (!content || !content.classList.contains('expanded')) return Promise.resolve();
+        // The user's sticky choice is "open": leave the drawer as it is.
+        if (window.__odysseusThinkingPrefOpen?.()) return Promise.resolve();
         const wasFollowing = !uiModule.getAutoScroll || uiModule.getAutoScroll();
         // The drawer shrink clamps scrollTop and fires a scroll event. Mark the
         // animation window so the chat scroll listener never mistakes it for
@@ -4146,9 +4207,11 @@ import { invalidateSettings } from './appConfig.js';
         isThinking = false;
         _thinkingMode = null;
         _thinkingRecheckAt = 0;
-        _finalizeLiveThinking(_closedThinkingText(roundText), rich);
+        const _closedLiveThinking = _closedThinkingText(roundText);
         const elapsed = thinkingStartTime ? ((Date.now() - thinkingStartTime) / 1000).toFixed(1) : null;
-        if (_liveThinkHeader) _liveThinkHeader.textContent = 'View thinking process';
+        _rememberTerminalThinking(_closedLiveThinking, elapsed);
+        _finalizeLiveThinking(_closedLiveThinking, rich);
+        if (_liveThinkHeader) _liveThinkHeader.textContent = (_liveThinkContent?.classList.contains('expanded') ? 'Hide' : 'View') + ' thinking process';
         if (_liveThinkTimerEl) _liveThinkTimerEl.textContent = elapsed ? _formatThinkStats(elapsed, _liveThinkTokenCount) : '';
         _removeLiveThinkingSpinner();
         await _collapseLiveThinkingSmooth(_liveThinkContent);
@@ -4167,6 +4230,8 @@ import { invalidateSettings } from './appConfig.js';
         _cancelThinkingGrace();
         const closedText = _closedThinkingText(roundText);
         const thinkTextLen = closedText.trim().length;
+        _rememberTerminalThinking(closedText,
+          thinkingStartTime ? ((Date.now() - thinkingStartTime) / 1000).toFixed(1) : null);
         _finalizeLiveThinking(closedText, thinkTextLen >= 20);
 
         // Models sometimes emit a trivial marker such as <think>The</think>.
@@ -4190,7 +4255,7 @@ import { invalidateSettings } from './appConfig.js';
           accumulated = accumulated.replace(/<think>/i, '<think time="' + elapsed + '">');
           roundText = roundText.replace(/<think>/i, '<think time="' + elapsed + '">');
         }
-        if (_liveThinkHeader) _liveThinkHeader.textContent = 'View thinking process';
+        if (_liveThinkHeader) _liveThinkHeader.textContent = (_liveThinkContent?.classList.contains('expanded') ? 'Hide' : 'View') + ' thinking process';
         _removeLiveThinkingSpinner();
         if (_liveThinkTimerEl && elapsed) {
           _liveThinkTimerEl.textContent = _formatThinkStats(elapsed, _liveThinkTokenCount);
@@ -4562,7 +4627,7 @@ import { invalidateSettings } from './appConfig.js';
                   accumulated = accumulated.replace(/<think>/i, '<think time="' + _elapsedDone + '">');
                   roundText = roundText.replace(/<think>/i, '<think time="' + _elapsedDone + '">');
                 }
-                if (_liveThinkHeader) _liveThinkHeader.textContent = 'View thinking process';
+                if (_liveThinkHeader) _liveThinkHeader.textContent = (_liveThinkContent?.classList.contains('expanded') ? 'Hide' : 'View') + ' thinking process';
                 _removeLiveThinkingSpinner();
                 if (_liveThinkTimerEl && _elapsedDone) {
                   _liveThinkTimerEl.textContent = _formatThinkStats(_elapsedDone, _liveThinkTokenCount);
@@ -4658,6 +4723,14 @@ import { invalidateSettings } from './appConfig.js';
                 _cancelThinkingTimer();
                 _removeThinkingSpinner();
                 _closeOpenThinkingMarkup(_isBg);
+                const _finalRoundThinking = _closedThinkingText(roundText);
+                if (_finalRoundThinking.trim()) {
+                  _rememberTerminalThinking(_finalRoundThinking,
+                    thinkingStartTime ? ((Date.now() - thinkingStartTime) / 1000).toFixed(1) : null);
+                } else {
+                  _terminalThinkingText = '';
+                  _terminalThinkingElapsed = null;
+                }
                 if (isThinking) {
                   await _endLiveThinkingSection({ rich: false });
                 } else {
@@ -4847,20 +4920,22 @@ import { invalidateSettings } from './appConfig.js';
                   _thinkingRecheckAt = _falseCloseDeadline || 0;
                   if (spinner && spinner.element) spinner.destroy();
 
-                  // Create a live thinking box — starts expanded so content streams visibly
+                  // Create a live thinking box — starts folded: the header shows a
+                  // one-line preview of the latest thought; click to read it all.
                   var thinkBody = roundHolder.querySelector('.body');
                   var thinkContent = _ensureStreamLayout(thinkBody);
                   thinkContent.style.minHeight = '';
                   _liveThinkDomId = 'live-think-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+                  const _thinkOpenCls = window.__odysseusThinkingPrefOpen?.() ? ' expanded' : '';
                   thinkContent.innerHTML = `
                     <div class="thinking-section">
                       <div class="thinking-header" data-thinking-id="${_liveThinkDomId}">
                         <div class="thinking-header-left"><span class="live-think-header-text">Thinking\u2026</span></div>
                         <span class="live-think-spinner-slot" style="flex-shrink:0;margin-left:auto;"></span>
                         <span class="live-think-timer" style="font-size:11px;opacity:0.4;font-variant-numeric:tabular-nums;margin-left:6px;margin-right:5px;"></span>
-                        <span class="thinking-toggle live-think-toggle expanded" id="${_liveThinkDomId}-toggle"></span>
+                        <span class="thinking-toggle live-think-toggle${_thinkOpenCls}" id="${_liveThinkDomId}-toggle"></span>
                       </div>
-                      <div class="thinking-content expanded" id="${_liveThinkDomId}">
+                      <div class="thinking-content${_thinkOpenCls}" id="${_liveThinkDomId}">
                         <div class="thinking-content-inner live-think-inner"></div>
                       </div>
                     </div>`;
@@ -5041,6 +5116,13 @@ import { invalidateSettings } from './appConfig.js';
                   _sourcesData = json.data; _sourcesType = 'web';
                   _sourcesHtml = _buildSourcesBox(json.data, 'web');
                 }
+              } else if (json.type === 'followups') {
+                if (_isBg) {
+                  var bgF = _backgroundStreams.get(streamSessionId);
+                  if (bgF) bgF.followups = json.data;
+                  continue;
+                }
+                if (json.data && json.data.length > 0) _followupsData = json.data;
               } else if (json.type === 'workspace_rejected') {
                 // Server refused to bind the posted workspace (deleted folder,
                 // file path, sensitive dir, filesystem root). Clear the stored
@@ -5367,13 +5449,43 @@ import { invalidateSettings } from './appConfig.js';
                       // the agent preview so the turn never shows two cards.
                       _agentSearchPreviewShown = true;
                       _autoQuickLookupReply = null;
+                      _autoQuickLookupDone = null;
+                      _autoQuickLookupController = null;
                     } else {
-                      // The instant lookup was still pending or failed; drop
-                      // it and use the preview for the agent's exact query.
-                      _autoQuickLookupReply?.el?.remove();
-                      _autoQuickLookupReply = null;
-                      _agentSearchPreviewShown = true;
-                      slashCommands.showInlineSearchPreview(_searchQuery, { expanded: false, persist: true }).catch(() => {});
+                      // Give the pending instant lookup a short chance to
+                      // finish so the agent's preview can reuse it instead
+                      // of issuing a second SearXNG query.
+                      let _pendingResult = null;
+                      if (_autoQuickLookupDone && _autoQuickLookupController
+                          && !_autoQuickLookupController.signal.aborted) {
+                        _pendingResult = await Promise.race([
+                          _autoQuickLookupDone,
+                          new Promise(resolve => setTimeout(() => resolve(null), 900)),
+                        ]);
+                      }
+                      const _normSearch = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+                      const _pendingQuery = _normSearch(_pendingResult?.query);
+                      const _agentQuery = _normSearch(_searchQuery);
+                      const _sameQuery = !!_pendingQuery && !!_agentQuery
+                        && (_pendingQuery === _agentQuery
+                          || _pendingQuery.includes(_agentQuery)
+                          || _agentQuery.includes(_pendingQuery));
+                      const _reusePending = !!_pendingResult && _sameQuery
+                        && _autoQuickLookupReply?.el?.isConnected;
+                      if (_reusePending) {
+                        _agentSearchPreviewShown = true;
+                        _autoQuickLookupReply = null;
+                      } else {
+                        // Abort the stale lookup before starting the preview;
+                        // otherwise both SearXNG requests race to the same box.
+                        try { _autoQuickLookupController?.abort(); } catch (_) {}
+                        _autoQuickLookupReply?.el?.remove();
+                        _autoQuickLookupReply = null;
+                        _agentSearchPreviewShown = true;
+                        slashCommands.showInlineSearchPreview(_searchQuery, { expanded: false, persist: true }).catch(() => {});
+                      }
+                      _autoQuickLookupDone = null;
+                      _autoQuickLookupController = null;
                     }
                   }
                 }
@@ -6159,6 +6271,9 @@ import { invalidateSettings } from './appConfig.js';
         const footerTarget = (roundHolder && roundHolder !== holder && roundHolder.style.display !== 'none') ? roundHolder : holder;
         if (!footerTarget.querySelector('.msg-footer')) {
           footerTarget.appendChild(createMsgFooter(footerTarget, { animate: true }));
+        }
+        if (_followupsData && _followupsData.length && !footerTarget.querySelector('.followup-suggestions')) {
+          footerTarget.insertAdjacentHTML('beforeend', chatRenderer.buildFollowups(_followupsData));
         }
         if (_generatedImagesForTurn.length && !_isBgFinal) {
           _generatedImagesForTurn.forEach(imgData => _appendGeneratedImageBubble(imgData, streamSessionId));

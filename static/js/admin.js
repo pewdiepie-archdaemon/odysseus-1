@@ -2,7 +2,7 @@
 // Admin-only: users, endpoints, MCP, RAG, embeddings, tokens, webhooks, features
 
 import uiModule from './ui.js?v=20261121spacefix1';
-import settingsModule from './settings.js?v=20261205bubbleactions2';
+import settingsModule from './settings.js?v=20261206gallerydefaults1';
 import { providerLogo, providerLogoFromUrl } from './providers.js';
 import { sortModelObjects } from './modelSort.js';
 import { PROVIDER_DEVICE_FLOWS, formatDeviceFlowError, runProviderDeviceFlow } from './providerDeviceFlow.js';
@@ -789,7 +789,7 @@ function renderFeatherlessPanel(panel, ep, row) {
             <option value="" ${mode === '' ? 'selected' : ''}>Auto</option>
             <option value="full" ${mode === 'full' ? 'selected' : ''}>Regular tools</option>
             <option value="compact" ${mode === 'compact' ? 'selected' : ''}>Ajax Compact</option>
-            <option value="spec" ${mode === 'spec' ? 'selected' : ''}>Ajax Spec (router)</option>
+            <option value="spec" ${mode === 'spec' ? 'selected' : ''}>Sakos (router)</option>
             <option value="none" ${mode === 'none' ? 'selected' : ''}>Tools off</option>
           </select>
         </div>
@@ -1723,7 +1723,7 @@ async function loadEndpoints() {
                     <option value="" ${mode === '' ? 'selected' : ''}>Auto</option>
                     <option value="full" ${mode === 'full' ? 'selected' : ''}>Regular tools</option>
                     <option value="compact" ${mode === 'compact' ? 'selected' : ''}>Ajax Compact</option>
-                    <option value="spec" ${mode === 'spec' ? 'selected' : ''}>Ajax Spec (router)</option>
+                    <option value="spec" ${mode === 'spec' ? 'selected' : ''}>Sakos (router)</option>
                     <option value="none" ${mode === 'none' ? 'selected' : ''}>Tools off</option>
                   </select>
                 </div>

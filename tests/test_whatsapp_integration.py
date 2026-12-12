@@ -110,9 +110,9 @@ def test_whatsapp_ui_is_wired_into_sidebar_and_boot():
     assert 'id="whatsapp-section"' in html
     assert 'id="whatsapp-section" style="display:none"' in html
     assert 'id="tool-whatsapp-btn"' in html
-    assert "/static/css/18-whatsapp.css?v=20261128lbcontrols1" in html
+    assert "/static/css/18-whatsapp.css?v=20261207userbubble1" in html
     assert "./js/whatsapp.js?v=20261205quicksearchlabel1" in app_js
-    assert "/static/css/18-whatsapp.css?v=20261128lbcontrols1" in sw
+    assert "/static/css/18-whatsapp.css?v=20261207userbubble1" in sw
     assert "/static/js/whatsapp.js?v=20261205quicksearchlabel1" in sw
     assert "#whatsapp-section .list-item" in shell_css
     assert "function syncSidebarVisibility" in js

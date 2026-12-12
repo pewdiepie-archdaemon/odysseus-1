@@ -11,11 +11,12 @@ TTS = (ROOT / "static/js/tts-ai.js").read_text(encoding="utf-8")
 INDEX = (ROOT / "static/index.html").read_text(encoding="utf-8")
 SW = (ROOT / "static/sw.js").read_text(encoding="utf-8")
 STYLE = app_css()
-CHAT_VERSION = "20261203browsername1"
-RENDERER_VERSION = "20261203browsername1"
+CHAT_VERSION = "20261212minimizedctx2"
+RENDERER_VERSION = "20261211followups1"
 SHARED_VERSION = "20261121spacefix1"
 TTS_VERSION = "20261105ttsscroll1"
-CSS_VERSION = "20261203themebubble5"
+CSS_VERSION = "20261207userbubble1"
+APP_VERSION = CSS_VERSION
 
 
 def test_ui_distinguishes_programmatic_scroll_and_uses_a_near_bottom_threshold():
@@ -187,5 +188,5 @@ def test_scroll_fix_is_served_under_fresh_cache_keys():
 
     assert f"03-agent-chat.css?v={CSS_VERSION}" in INDEX
     assert f"03-agent-chat.css?v={CSS_VERSION}" in SW
-    assert f"/static/app.js?v={CHAT_VERSION}" in INDEX
-    assert f"/static/app.js?v={CHAT_VERSION}" in SW
+    assert f"/static/app.js?v={APP_VERSION}" in INDEX
+    assert f"/static/app.js?v={APP_VERSION}" in SW

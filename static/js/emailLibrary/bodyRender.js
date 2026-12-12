@@ -192,7 +192,7 @@ export function _renderEmailBody(data) {
   const isHtml = !!data.body_html;
   let rendered;
   if (isHtml) {
-    rendered = _sanitizeHtml(data.body_html);
+    rendered = _sanitizeEmailBodyHtml(data.body_html);
   } else {
     const plainTurns = _renderPlaintextThread(data.body || '');
     if (plainTurns) return _foldBubbleSignoff(plainTurns, hintSig);
@@ -240,7 +240,7 @@ export function _safeRenderEmailBody(data) {
     const plain = (typeof data?.body === 'string') ? data.body : '';
     if (plain.trim()) return calendar + _escLinkify(plain).replace(/\n/g, '<br>');
     if (data?.body_html && _emailBodyHasVisibleContent(_sanitizeHtml(data.body_html))) {
-      return calendar + _prepareEmailInlineImages(_sanitizeHtml(data.body_html));
+      return calendar + _prepareEmailInlineImages(_sanitizeEmailBodyHtml(data.body_html));
     }
     return calendar + '<span class="email-body-empty">This message has no text body.</span>';
   } catch (e) {
@@ -248,7 +248,7 @@ export function _safeRenderEmailBody(data) {
     const calendar = _emailCalendarLinkHtml(data);
     const plain = (typeof data?.body === 'string') ? data.body : '';
     if (plain.trim()) return calendar + _escLinkify(plain).replace(/\n/g, '<br>');
-    if (data?.body_html) return calendar + _prepareEmailInlineImages(_sanitizeHtml(data.body_html));
+    if (data?.body_html) return calendar + _prepareEmailInlineImages(_sanitizeEmailBodyHtml(data.body_html));
     return calendar + '<span class="email-body-empty">This message has no text body.</span>';
   }
 }
@@ -580,8 +580,53 @@ function _bubbleTurnHasContent(turn) {
   return false;
 }
 
+function _linkifyBareUrlsInHtml(html) {
+  const raw = String(html || '');
+  if (!/(?:https?:\/\/|www\.)/i.test(raw)) return raw;
+  try {
+    const doc = new DOMParser().parseFromString(
+      `<div id="__email_linkify_host">${raw}</div>`, 'text/html');
+    const root = doc.getElementById('__email_linkify_host');
+    if (!root) return raw;
+    const SHOW_TEXT = (globalThis.NodeFilter && globalThis.NodeFilter.SHOW_TEXT) || 4;
+    const walker = doc.createTreeWalker(root, SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest('a, script, style, textarea')) continue;
+      const text = node.nodeValue || '';
+      const re = /\b((?:https?:\/\/|www\.)[^\s<>"']+[^\s<>"'.,;:!?)\]])/gi;
+      const matches = Array.from(text.matchAll(re));
+      if (!matches.length) continue;
+      const frag = doc.createDocumentFragment();
+      let offset = 0;
+      for (const match of matches) {
+        const token = match[0];
+        frag.appendChild(doc.createTextNode(text.slice(offset, match.index)));
+        const anchor = doc.createElement('a');
+        anchor.href = token.startsWith('www.') ? `https://${token}` : token;
+        anchor.textContent = token;
+        anchor.target = '_blank';
+        anchor.rel = 'noopener noreferrer';
+        frag.appendChild(anchor);
+        offset = match.index + token.length;
+      }
+      frag.appendChild(doc.createTextNode(text.slice(offset)));
+      node.parentNode.replaceChild(frag, node);
+    }
+    return root.innerHTML;
+  } catch (_) {
+    return raw;
+  }
+}
+
+function _sanitizeEmailBodyHtml(html) {
+  return _linkifyBareUrlsInHtml(_sanitizeHtml(html || ''));
+}
+
 function _bubbleBodyHtml(html) {
-  return _sanitizeHtml(html || '').replace(/(?:&nbsp;|&#160;|\u00a0){2,}/gi, ' ');
+  return _sanitizeEmailBodyHtml(html || '').replace(/(?:&nbsp;|&#160;|\u00a0){2,}/gi, ' ');
 }
 
 function _stripBubbleSeparators(html) {
@@ -646,7 +691,7 @@ if (typeof document !== 'undefined' && !window.__emailCalendarOpenBound) {
     ev.stopPropagation();
     const uid = btn.dataset.emailCalendarOpen || '';
     if (!uid) return;
-    import('../calendar.js?v=20260914emailsource11').then((mod) => {
+    import('../calendar.js?v=20261211emailsource1').then((mod) => {
       const open = mod.openCalendarTo || (mod.default && mod.default.openCalendarTo);
       if (open) open(uid);
     }).catch(() => {});
@@ -828,7 +873,7 @@ function _renderTurnsFromServer(turns) {
         const w = wrap(top);
         if (stack.length) stack[stack.length - 1].html += w; else out += w;
       }
-      out += _sanitizeHtml(t.body_html || '');
+      out += _sanitizeEmailBodyHtml(t.body_html || '');
     } else {
       while (stack.length && stack[stack.length - 1].level > t.level) {
         const top = stack.pop();
@@ -836,9 +881,9 @@ function _renderTurnsFromServer(turns) {
         if (stack.length) stack[stack.length - 1].html += w; else out += w;
       }
       if (!stack.length || stack[stack.length - 1].level < t.level) {
-        stack.push({ level: t.level, meta: t.meta, html: _sanitizeHtml(t.body_html || '') });
+        stack.push({ level: t.level, meta: t.meta, html: _sanitizeEmailBodyHtml(t.body_html || '') });
       } else {
-        stack[stack.length - 1].html += _sanitizeHtml(t.body_html || '');
+        stack[stack.length - 1].html += _sanitizeEmailBodyHtml(t.body_html || '');
         if (t.meta && !stack[stack.length - 1].meta) {
           stack[stack.length - 1].meta = t.meta;
         }

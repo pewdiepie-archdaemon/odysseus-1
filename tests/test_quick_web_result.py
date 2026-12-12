@@ -275,9 +275,29 @@ def test_quick_lookup_wiring_is_present():
     assert "_wireQuickLookupImages(reply, result.query)" in slash
     assert "_wireQuickLookupSummarize(reply)" in slash
     assert "See all results" not in slash
-    assert "slashCommands.autoQuickLookup(autoLookupText)" in chat
+    assert "slashCommands.autoQuickLookup(autoLookupText, {" in chat
+    assert "signal: _autoQuickLookupController.signal" in chat
     assert "slashCommands.showQuickLookupCard(_pendingQuickLookup, { persist: true })" in chat
     assert "_looksLikeBareWebTarget" not in chat
+
+
+def test_pending_instant_lookup_is_reused_or_aborted_for_agent_search():
+    slash = Path("static/js/slashCommands.js").read_text(encoding="utf-8")
+    chat = Path("static/js/chat.js").read_text(encoding="utf-8")
+
+    assert "const externalSignal = options.signal || null;" in slash
+    assert "externalSignal.addEventListener('abort', forwardAbort, { once: true });" in slash
+    assert "signal: controller?.signal || externalSignal || undefined" in slash
+    assert "async function _fetchTopResult(query, timeoutMs = 8000, signal = null)" in slash
+    assert "_fetchTopResult(target, 5000, options.signal || null)" in slash
+    assert "{ requireDomain: true, signal }" in slash
+
+    assert "_autoQuickLookupDone = _pendingQuickLookup;" in chat
+    assert "_pendingResult = await Promise.race([" in chat
+    assert "setTimeout(() => resolve(null), 900)" in chat
+    assert "_autoQuickLookupController?.abort()" in chat
+    assert "const _reusePending = !!_pendingResult && _sameQuery" in chat
+    assert "slashCommands.showInlineSearchPreview(_searchQuery" in chat
 
 
 def test_quick_lookup_images_do_not_force_scroll_to_bottom():
@@ -288,7 +308,7 @@ def test_quick_lookup_images_do_not_force_scroll_to_bottom():
         "function _scrollQuickLookupToBottom", 1
     )[0]
     assert "uiModule.scrollHistory()" not in block
-    assert "uiModule.setAutoScroll?.(false)" in block
+    assert "uiModule.setAutoScroll?.(false)" not in block
 
 
 def test_saved_search_cards_do_not_render_message_action_footers():
@@ -356,6 +376,14 @@ def test_quick_lookup_spinners_render_before_labels():
     assert "more.insertBefore(imageMoreSpinner.element, more.firstChild)" in src
     assert "btn.insertBefore(moreSpinner.element, btn.firstChild)" in src
     assert "searchMoreBtn.insertBefore(searchMoreSpinner.element, searchMoreBtn.firstChild)" in src
+
+
+def test_greetings_are_not_quick_lookup_targets():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "static/js/slashCommands.js").read_text(encoding="utf-8")
+    stopwords = src[src.index("const _AUTO_LOOKUP_STOPWORDS"):src.index("function _autoLookupBareTarget")]
+    for greeting in ("hello", "hi", "hey", "yo", "sup", "howdy"):
+        assert f"'{greeting}'" in stopwords
 
 
 def test_quick_lookup_image_results_open_directly():

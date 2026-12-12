@@ -318,6 +318,14 @@ def provider_compatible_tool_choice_request(request, model):
                 # Keep the selected schema; validate completion in the harness.
                 return {**request, 'tools': selected, 'tool_choice': 'auto'}
         if choice == 'required':
+            tools = request.get('tools') or []
+            if (len(tools) == 1
+                    and canonical((tools[0].get('function') or {}).get('name') or '') == 'web_search'
+                    and str(os.getenv('ODYSSEUS_AJAX_REQUIRED_SEARCH', '1') or '').strip().lower()
+                    not in {'0', 'false', 'off', 'no'}):
+                # Measured 2026-12-10: with web_search as the sole schema,
+                # 'required' gave 12/12 valid queries; 'auto' searched 2/12.
+                return request
             return {**request, 'tool_choice': 'auto'}
     if model_name.startswith(('deepseek', 'kimi')) and 'tool_choice' in request:
         compatible = dict(request)
@@ -1464,7 +1472,8 @@ def incomplete_broad_web_answer(content, user_text, *, recovery_attempts=0):
 
 
 def progressive_thinking_for_turn(model, offered_schemas, thinking_mode=None, *, tool_failed=False,
-                                  deliberate=False, spec_harness=False, router_think=None):
+                                  deliberate=False, spec_harness=False, router_think=None,
+                                  web_evidence=False):
     """Ajax Compact owns reasoning; the thinking router decides when to use it.
 
     The router's per-turn decision is authoritative for Ajax, tools included.
@@ -1479,10 +1488,104 @@ def progressive_thinking_for_turn(model, offered_schemas, thinking_mode=None, *,
     if is_odysseus_tool_profile_model(model):
         # The chat route passes None when the hidden toggle's stored default
         # was "off"; a real explicit off still returns above.
+        # A round that reads web results always reasons: the router only saw
+        # the user message, and without reasoning Ajax answers from thin
+        # snippets instead of checking them or searching again.
+        if web_evidence and think_after_web_enabled():
+            return True
         if isinstance(router_think, dict) and 'think' in router_think:
             return bool(router_think.get('think'))
         return True
     return tool_failed or deliberate or not bool(offered_schemas)
+
+
+_DEFAULT_THINK_TOOLS = 'grep,glob,write_file,create_document,update_document,suggest_document'
+
+
+def think_tools():
+    """Tools whose router pick turns reasoning on (env ODYSSEUS_THINK_TOOLS; empty disables)."""
+    raw = os.getenv('ODYSSEUS_THINK_TOOLS')
+    raw = _DEFAULT_THINK_TOOLS if raw is None else raw
+    return frozenset(name.strip() for name in str(raw).split(',') if name.strip())
+
+
+def router_think_with_tool_rule(decision, router_tools, think_decision):
+    """Force think=True when the tool router picked a tool that chooses better with reasoning.
+
+    Measured 2026-12-10 on Ajax: file search/write and document creation pick
+    the right tool far more often with reasoning; most other tools do not.
+    """
+    try:
+        picked = set(router_tools or (decision or {}).get('tools') or [])
+    except TypeError:
+        picked = set()
+    hit = sorted(picked & think_tools())
+    if not hit:
+        return think_decision
+    out = dict(think_decision) if isinstance(think_decision, dict) else {}
+    out['think'] = True
+    out['tool_rule'] = hit
+    return out
+
+
+def router_forces_first_search(decision):
+    """True when the tool router picked web_search alone with high confidence.
+
+    Ajax with reasoning off often answers from memory even when web_search is
+    the only offered tool; the first call is then bound at protocol level.
+    Env ODYSSEUS_SPEC_FORCE_SEARCH (default on), ODYSSEUS_SPEC_FORCE_SEARCH_MIN_P (0.5).
+    """
+    if str(os.getenv('ODYSSEUS_SPEC_FORCE_SEARCH', '1') or '').strip().lower() in {
+            '0', 'false', 'off', 'no'}:
+        return False
+    if not isinstance(decision, dict) or decision.get('choice') in ('answer_directly', 'ask_user'):
+        return False
+    if list(decision.get('tools') or []) != ['web_search']:
+        return False
+    try:
+        min_p = float(os.getenv('ODYSSEUS_SPEC_FORCE_SEARCH_MIN_P', '0.5') or 0.5)
+    except ValueError:
+        min_p = 0.5
+    top = decision.get('top') or []
+    try:
+        name, prob = top[0][0], float(top[0][1])
+    except (IndexError, TypeError, ValueError):
+        return False
+    return name == 'web_search' and prob >= min_p
+
+
+def thinking_runaway(text, window=2400, unit=48, repeats=8):
+    """True when the tail of a reasoning trace repeats one stretch over and over.
+
+    Digits are folded so counting loops ("Part 37", "Part 38", ...) match.
+    Seen 2026-12-10 on Ajax after a failed page fetch with reasoning on.
+    """
+    tail = re.sub(r'\d+', '#', str(text or '')[-window:])
+    if len(tail) < unit * repeats:
+        return False
+    return tail.count(tail[-unit:]) >= repeats
+
+
+def thinking_round_temperature(temperature):
+    """Reasoning rounds never decode greedily: Qwen loops at temperature 0.
+
+    Env ODYSSEUS_THINK_MIN_TEMP (default 0 = off: the app pins Ajax to 0.0 on purpose).
+    """
+    try:
+        floor = float(os.getenv('ODYSSEUS_THINK_MIN_TEMP', '0') or 0)
+    except ValueError:
+        floor = 0.0
+    try:
+        current = float(temperature or 0)
+    except (TypeError, ValueError):
+        current = 0.0
+    return max(current, floor) if floor > 0 else temperature
+
+
+def think_after_web_enabled():
+    """Env gate (default on): reason on every round after a web tool ran."""
+    return str(os.getenv('ODYSSEUS_THINK_AFTER_WEB', '1') or '').strip().lower() not in {
+        '0', 'false', 'off', 'no'}
 
 
 def spec_router_thinking_decision(endpoint_url, model, owner, headers, direct_user_text):
@@ -4488,6 +4591,49 @@ def active_email_context_message(active_email):
     return message
 
 
+_EMAIL_WRITE_TOOL_NAMES = frozenset({
+    'send_email', 'reply_to_email', 'draft_email', 'draft_email_reply',
+    'ai_draft_email_reply',
+})
+
+
+def without_email_write_schemas(offered):
+    """Hide email-write tools from the advertised menu until the turn needs them.
+
+    Full Access still admits these tools off-menu; this only keeps unrelated
+    turns from paying for their schemas or misreading them as email intent.
+    """
+    return [
+        schema for schema in offered
+        if canonical(str((schema.get('function') or {}).get('name') or ''))
+        not in _EMAIL_WRITE_TOOL_NAMES
+    ]
+
+
+def email_writing_turn(direct_user_text, *, active_document=None,
+                       active_email=None, required_tools=()):
+    """Whether this turn is actually writing an email, not merely allowed to."""
+    text = str(direct_user_text or '').strip().casefold()
+    mentions_email = bool(re.search(r'\b(e-?mails?|mails?|inbox|gmail)\b', text))
+    requests_write = bool(re.search(
+        r'\b(write|draft|compose|reply|respond|forward|send)\b', text))
+    required = {canonical(str(name or '')) for name in (required_tools or ())}
+    active_draft = bool(
+        active_document is not None
+        and (
+            str(getattr(active_document, 'language', '') or '').strip().casefold() == 'email'
+            or str(getattr(active_document, 'title', '') or '').strip().casefold()
+            in {'new email', 'new mail', 'new message'}
+        )
+    )
+    return bool(
+        active_draft
+        or (required & _EMAIL_WRITE_TOOL_NAMES)
+        or (mentions_email and requests_write)
+        or (active_email is not None and requests_write)
+    )
+
+
 def targets_active_editor(active_document, user_text):
     """Whether a mutation refers to the visible editor rather than a new item."""
     if active_document is None:
@@ -4683,6 +4829,18 @@ def scope_active_editor_contract(turn_contract, *, empty=False, whole_draft=Fals
 
 def denied_response():
     return 'I can’t perform that operation in this preview. No changes were made.'
+
+
+def streamed_denial_answer(content):
+    """Keep a substantive answer already streamed before a denied tool call."""
+    text = str(content or '').strip()
+    if (len(text) < 120
+            or contentless_final_response(text)
+            or action_promise_response(text)):
+        return ''
+    if not text.rstrip().endswith(('.', '!', '?', ':', '”', '"', ')')):
+        text = text.rstrip() + '.'
+    return text.rstrip() + '\n\nNo changes were made.'
 
 
 WORKSPACE_REQUIRED_REFUSAL = (
@@ -5968,10 +6126,14 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
             'retrieval alternatives. Do not claim success without relevant page evidence.'
         )
     email_context = active_email_context_message(active_email)
-    email_drafting = (
-        any(canonical(s['function']['name']) in {'draft_email', 'draft_email_reply'} for s in offered)
-        or (active_document is not None and getattr(active_document, 'language', '') == 'email')
+    email_drafting = email_writing_turn(
+        direct_user_text,
+        active_document=active_document,
+        active_email=active_email,
+        required_tools=getattr(turn_contract, 'required', ()) or (),
     )
+    if not email_drafting:
+        offered = without_email_write_schemas(offered)
     if email_drafting and not native_workspace_enabled:
         from src.email_task_intent import EMAIL_COMPOSITION_GUIDANCE, email_style_context, email_composition_schemas
         offered = email_composition_schemas(offered)
@@ -6056,8 +6218,11 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
     empty_web_search_attempts = 0
     successful_web_searches = 0
     successful_web_retrievals = 0
+    web_tool_ran = False
     retrieved_web_sources = []
     discovered_web_sources = []
+    discovered_source_details = []
+    emitted_source_urls = set()
     browser_navigation_outcomes = {}
     failed_call_counts = {}
     blocked_failed_call_counts = {}
@@ -6101,6 +6266,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
     reasoning_only_recovery_pending = False
     recovery_thinking_pending = False
     recovery_thinking_rounds = []
+    thinking_runaway_seen = False
     operation_thinking_pending = ''
     deliberated_operations = set()
     operation_thinking_rounds = []
@@ -6362,6 +6528,23 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                     _spec_route_think.get('think'),
                     _spec_route_think.get('p_think'),
                     _spec_route_think.get('ms'))
+            try:
+                import sys as _sys_tr
+                _sr_mod = _sys_tr.modules.get('src.spec_router')
+                _sr_dec = _sr_mod.latest_decision() if _sr_mod is not None else None
+                if (isinstance(_sr_dec, dict) and is_odysseus_tool_profile_model(model)
+                        and str(_sr_dec.get('message') or '')[:40] in ('', str(direct_user_text or '')[:40])):
+                    _think_before = _spec_route_think
+                    _spec_route_think = router_think_with_tool_rule(_sr_dec, None, _spec_route_think)
+                    if _spec_route_think is not _think_before:
+                        logging.getLogger(__name__).info(
+                            'spec think tool rule: think=True tools=%s',
+                            _spec_route_think.get('tool_rule'))
+                    if router_forces_first_search(_sr_dec):
+                        force_web_search_next_round = True
+                        logging.getLogger(__name__).info('spec force first search: on')
+            except Exception:
+                logging.getLogger(__name__).warning('spec think tool rule failed', exc_info=True)
             # Optional env-gated direct-answer override (spec surface only):
             # when the spec router chose answer_directly with high confidence,
             # round 1 is sent with tool_choice 'none' (same tools list).
@@ -6585,7 +6768,10 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                     deliberate=bool(deliberate),
                     spec_harness=_spec_tool_surface,
                     router_think=_spec_route_think,
+                    web_evidence=web_tool_ran,
                 )
+                if thinking_runaway_seen:
+                    progressive_thinking = False
                 if progressive_thinking and deliberate:
                     deliberated_operations.add(deliberate)
                     operation_thinking_rounds.append({'round': round_number, 'reason': deliberate})
@@ -6624,6 +6810,10 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                            'max_tokens': round_max_tokens, 'stream': True,
                            'stream_options': {'include_usage': True},
                            'chat_template_kwargs': {'enable_thinking': progressive_thinking}}
+                if progressive_thinking and is_odysseus_tool_profile_model(model):
+                    request['temperature'] = thinking_round_temperature(temperature)
+                    if request['temperature'] != temperature:
+                        request.setdefault('top_p', 0.95)
                 # Once the bound editor has been updated, the next round owns
                 # only the short user-facing confirmation. Re-offering the
                 # sole writer would force duplicate full-document rewrites.
@@ -6789,7 +6979,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                 # the answer (tools key omitted; vLLM rejects an empty array).
                 # Router error/timeout keeps the normal menu for this round.
                 if _spec_driver_on and round_offered:
-                    # The router chooses from the FULL Ajax Spec surface (~all
+                    # The router chooses from the FULL Sakos surface (~all
                     # built-ins minus disabled), not the compact round menu, so
                     # a Spec pick is never silently out of reach. The 9B then
                     # only writes the arguments (a named tool_choice) or the
@@ -6872,6 +7062,7 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                         logging.getLogger(__name__).info(
                             '[spec-driver] round=%s pick=fallback p=None', round_number)
                 pending, content, round_reasoning = {}, '', ''
+                forced_search_tool_name = ''
                 document_preview_index = None
                 document_preview_content = ''
                 if 'tools' in request:
@@ -6891,6 +7082,15 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                 request = search_tool_choice_request(request)
                 tool_call_requested = request.get('tool_choice') not in (None, 'auto', 'none')
                 request = provider_compatible_tool_choice_request(request, model)
+                if request.get('tool_choice') == 'required' and model_id_leaf(model).casefold().startswith('ajax'):
+                    # A forced call is one short JSON object. Without a cap the
+                    # constrained decoder can emit whitespace until the read
+                    # timeout (seen 2026-12-10: 2 of 18 forced searches).
+                    request['max_tokens'] = min(int(request.get('max_tokens') or 320), 320)
+                    omit_max_tokens_this_round = False
+                    _only = [(sch.get('function') or {}).get('name') for sch in request.get('tools') or []]
+                    if len(_only) == 1 and canonical(_only[0] or '') == 'web_search':
+                        forced_search_tool_name = _only[0]
                 # Log the tool surface actually sent to the provider: the
                 # metrics `tool_schema_names` reports the pre-narrowing
                 # `offered` set, which hid the fact that a forced choice had
@@ -7068,6 +7268,22 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                                     text_event.update(render_owner='streamed', replacement_scope='turn')
                                 yield event(text_event)
                                 streamed_round_text = True
+                        if reasoning or text:
+                            _lower = content.casefold()
+                            _trace = round_reasoning if reasoning else (
+                                content if (
+                                    _lower.rfind('<think') > _lower.rfind('</think')
+                                    or (progressive_thinking and '</think' not in _lower)
+                                ) else '')
+                            if _trace and thinking_runaway(_trace):
+                                thinking_runaway_seen = True
+                                content, pending = '', {}
+                                round_reasoning = round_reasoning or 'runaway'
+                                logging.getLogger(__name__).warning(
+                                    'thinking runaway cut at round %s', round_number)
+                                yield event({'type': 'completion_recovery',
+                                             'reason': 'thinking_runaway'})
+                                break
                         for fragment in delta.get('tool_calls') or []:
                             call = pending.setdefault(fragment['index'], {'id': '', 'type': 'function', 'function': {'name': '', 'arguments': ''}})
                             if fragment.get('id'):
@@ -7098,6 +7314,16 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                                              'kind': editor_progress_kind,
                                              'proposed': proposed_edits, 'round': round_number})
                                 editor_progress_last = now
+                if (forced_search_tool_name and not pending and not content.strip()
+                        and str(direct_user_text or '').strip()):
+                    # The forced call came back empty: run the search the
+                    # router asked for with the user's own words as the query.
+                    pending = {0: {'id': f'forced_search_{round_number}', 'type': 'function',
+                                   'function': {'name': forced_search_tool_name,
+                                                'arguments': json.dumps(
+                                                    {'query': str(direct_user_text).strip()[:200]})}}}
+                    logging.getLogger(__name__).warning(
+                        'forced search returned no call; harness query used (round %s)', round_number)
                 if active_editor_target and successful_write and agent_runs.should_finish(session_id):
                     finish_during_stream = True
                 if finish_during_stream:
@@ -7852,6 +8078,11 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                         continue
                 if batch_policy_denied:
                     history.pop()
+                    preserved = streamed_denial_answer(content)
+                    if preserved:
+                        history.append({'role': 'assistant', 'content': preserved})
+                        yield event({'type': 'final_response', 'content': preserved})
+                        break
                     refusal = denied_response()
                     history.append({'role': 'assistant', 'content': refusal})
                     yield event({'type': 'final_response', 'content': refusal})
@@ -8611,6 +8842,8 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                             'reason': 'web_fetch_boilerplate_fallback',
                         })
                     recovery_thinking_pending |= failed
+                    if canonical(actual_tool) in {'web_search', 'web_fetch', 'private_browser'}:
+                        web_tool_ran = True
                     if not failed and canonical(actual_tool) == 'web_search':
                         embedded_urls = search_embedded_article_urls(output)
                         if embedded_urls:
@@ -8625,6 +8858,25 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                             ):
                                 if source_url not in discovered_web_sources:
                                     discovered_web_sources.append(source_url)
+                            new_source_details = False
+                            for source_title, source_url in _web_source_rows(output)[:5]:
+                                clean_url = source_url.rstrip('.,;:!?)]}')
+                                if not re.match(r'https?://', clean_url, re.I):
+                                    continue
+                                if clean_url in emitted_source_urls:
+                                    continue
+                                emitted_source_urls.add(clean_url)
+                                discovered_source_details.append({
+                                    'url': clean_url,
+                                    'title': source_title.strip() or clean_url,
+                                    'acquisition': 'web_search',
+                                })
+                                new_source_details = True
+                            if new_source_details:
+                                yield event({
+                                    'type': 'web_sources',
+                                    'data': list(discovered_source_details),
+                                })
                         successful_intent = normalized_search_intent(args.get('query'))
                         if successful_intent and result.get('evidence_status') != 'empty':
                             successful_search_intents.append(successful_intent)
@@ -9324,6 +9576,11 @@ async def stream_preview(*, endpoint_url, model, messages, headers, turn_contrac
                         'round': round_number,
                     })
                 if terminal_denial:
+                    streamed_answer = streamed_denial_answer(content)
+                    if streamed_answer:
+                        history.append({'role': 'assistant', 'content': streamed_answer})
+                        yield event({'type': 'final_response', 'content': streamed_answer})
+                        break
                     if terminal_guard_block:
                         refusal = (
                             'The prompt-injection guard is on, so I could not read that source. '

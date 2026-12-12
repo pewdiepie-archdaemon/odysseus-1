@@ -10,7 +10,7 @@ def _permits(auth, tool, args=None):
 
 
 def _auth(text, **kw):
-    return create_request_authority(text, owner="pewds", session_id="s1", workspace="", **kw)
+    return create_request_authority(text, owner="alice", session_id="s1", workspace="", **kw)
 
 
 def test_spec_surface_admits_a_router_chosen_family_tool():
