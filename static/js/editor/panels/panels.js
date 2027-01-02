@@ -521,21 +521,29 @@ export function createColorPanels({
     const canvas = state.mainCanvas;
     const ctx = state.mainCtx;
     if (!canvas || !ctx) return;
-    const rect = canvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = Math.round((clientX - rect.left) / rect.width * (canvas.width || 1));
-    const y = Math.round((clientY - rect.top) / rect.height * (canvas.height || 1));
+    const point = clientToCanvas(canvasFrame(canvas), canvas, clientX, clientY);
+    const x = Math.floor(point.x);
+    const y = Math.floor(point.y);
     if (x < 0 || y < 0 || x >= canvas.width || y >= canvas.height) return;
     try {
       const data = ctx.getImageData(x, y, 1, 1).data;
       const hex = `#${[data[0], data[1], data[2]].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
       infoColor.style.background = hex;
-      infoHex.textContent = hex.toUpperCase();
+      infoHex.firstChild.data = hex.toUpperCase();
     } catch { /* tainted/empty */ }
   };
-  if (canvasArea) {
-    canvasArea.addEventListener('pointermove', (event) => sampleAt(event.clientX, event.clientY));
-  }
+  // Reading and writing on every move made the browser lay out the page again
+  // for each point of a brush stroke, so a hidden panel does nothing.
+  let infoPoint = null;
+  let infoFrame = 0;
+  canvasArea?.addEventListener('pointermove', (event) => {
+    infoPoint = event;
+    if (infoFrame || !infoBody.offsetParent) return;
+    infoFrame = requestAnimationFrame(() => {
+      infoFrame = 0;
+      sampleAt(infoPoint.clientX, infoPoint.clientY);
+    });
+  });
 
   // ---- Navigator --------------------------------------------------------
   const navCanvas = el('canvas', 'ge-navigator-canvas');

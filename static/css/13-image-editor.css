@@ -7823,7 +7823,18 @@ button .spinner-whirlpool {
   gap: 6px;
   font-variant-numeric: tabular-nums;
 }
-.ge-info-swatch {
+/* Changes with every move of the pointer: a fixed box of its own keeps the
+   browser from laying out the whole page for it. */
+.ge-info-hex {
+  display: inline-block;
+  width: 8ch;
+  height: 1.4em;
+  line-height: 1.4em;
+  overflow: hidden;
+  vertical-align: middle;
+  contain: strict;
+}
+.ge-info-color {
   width: 14px;
   height: 14px;
   border-radius: 3px;
